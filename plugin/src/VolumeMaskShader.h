@@ -11,8 +11,9 @@
 
 namespace ArmorTear {
 
-// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b13)
+// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b13, CB13[18])
 struct alignas(16) ArmorTearVolumeCBData {
+    float actorWorldPosYaw[4]{};            // xyz = player true world pos, w = player yaw Z (rad)
     float centerRadius[kMaxTearVolumes][4]{};
     float params[kMaxTearVolumes][4]{};
     std::uint32_t volumeCount = 0;
@@ -21,26 +22,30 @@ struct alignas(16) ArmorTearVolumeCBData {
     float tearStageNorm = 0.0f;
 };
 
-static_assert(sizeof(ArmorTearVolumeCBData) % 16 == 0, "D3D11 constant buffer must be 16-byte aligned");
+static_assert(sizeof(ArmorTearVolumeCBData) == 18 * 16, "CB13 layout must match ArmorTearVolumeMask.hlsl (18 float4s)");
 
 class VolumeMaskShader {
 public:
-    // Slot b13 avoids b0-b2, b11 (AlphaTestRefBuffer), and b12 (PerFrame) in Community Shaders Lighting.hlsl
     static constexpr UINT kConstantBufferSlot = 13;
 
     static VolumeMaskShader& GetSingleton();
 
     bool Initialize();
-    void UploadAndBind(const TearState& state);
+    void SetActiveState(const TearState& state);
     void ClearBinding();
     [[nodiscard]] bool IsReady() const noexcept { return _buffer != nullptr; }
 
 private:
     VolumeMaskShader() = default;
+    void UploadCurrentFrame();
+    void ScheduleNextFrame();
 
     std::mutex _mutex;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
     bool _initAttempted = false;
+    bool _syncRunning = false;
+    bool _hasActiveState = false;
+    TearState _activeState{};
 };
 
 }  // namespace ArmorTear

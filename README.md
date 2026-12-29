@@ -59,5 +59,5 @@ cmake --build --preset release-msvc --config Release
 
 - [x] **v0.1**: 오프라인 `.osp`/`.nif` 스캐너, Zap 해제 패처, 매니페스트 생성기, 스냅샷 백업/원복(Rollback), 데스크톱 GUI(`Launch_ArmorTear_GUI.bat`), `CommonLibSSE-NG` SKSE 플러그인 코어
 - [x] **Phase 2**: 단독 `.nif` `NiAlphaProperty` 자동 주입(`PyNifly` 연동, 시스루 파츠 보존) 및 비풀바디 바디 교체 + 정점 음수 법선 오프셋(`nif_patcher.py` / `patch-nif`)
-- [x] **Phase 3**: Community Shaders 기반 3D 로컬 볼륨 마스킹(`VolumeMaskShader` D3D11 상수 버퍼 `b11` + `ArmorTearVolumeMask.hlsl` 찢김/경계면 어둡게 처리) + 피격 방향별 3D 볼륨 추적 + SKSE Cosave v2 직렬화
+- [x] **Phase 3**: Community Shaders 기반 3D 로컬 볼륨 마스킹(`VolumeMaskShader` D3D11 상수 버퍼 `b13` + `ArmorTearVolumeMask.hlsl` 찢김/경계면 어둡게 처리) + 피격 방향별 3D 볼륨 추적 + 매 프레임 액터 월드→로컬 변환 + SKSE Cosave v3 직렬화
 - [ ] **Phase 4**: 인게임 수리 루프(대장간/수리 키트/MCM) 및 실기(in-game) 튜닝

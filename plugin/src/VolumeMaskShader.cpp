@@ -11,7 +11,6 @@ VolumeMaskShader& VolumeMaskShader::GetSingleton() {
 }
 
 bool VolumeMaskShader::Initialize() {
-    std::scoped_lock lock(_mutex);
     if (_buffer) {
         return true;
     }
@@ -45,15 +44,54 @@ bool VolumeMaskShader::Initialize() {
         return false;
     }
 
-    logs::info("Initialized Phase 3 VolumeMaskShader D3D11 constant buffer (slot b{}).", kConstantBufferSlot);
+    logs::info("Initialized Phase 3 VolumeMaskShader D3D11 constant buffer (slot b{}, {} bytes).",
+               kConstantBufferSlot, sizeof(ArmorTearVolumeCBData));
     return true;
 }
 
-void VolumeMaskShader::UploadAndBind(const TearState& state) {
+void VolumeMaskShader::SetActiveState(const TearState& state) {
+    bool shouldStartLoop = false;
+    {
+        std::scoped_lock lock(_mutex);
+        _activeState = state;
+        _hasActiveState = !state.volumes.empty();
+        if (_hasActiveState && !_syncRunning) {
+            _syncRunning = true;
+            shouldStartLoop = true;
+        }
+    }
+
+    UploadCurrentFrame();
+    if (shouldStartLoop) {
+        ScheduleNextFrame();
+    }
+}
+
+void VolumeMaskShader::ScheduleNextFrame() {
+    SKSE::GetTaskInterface()->AddTask([]() {
+        auto& self = VolumeMaskShader::GetSingleton();
+        bool keepRunning = false;
+        {
+            std::scoped_lock lock(self._mutex);
+            keepRunning = self._hasActiveState;
+            if (!keepRunning) {
+                self._syncRunning = false;
+            }
+        }
+        if (keepRunning) {
+            self.UploadCurrentFrame();
+            self.ScheduleNextFrame();
+        }
+    });
+}
+
+void VolumeMaskShader::UploadCurrentFrame() {
     const auto& cfg = Config::GetSingleton().GetSettings();
     if (!cfg.enableVolumeShader) {
         return;
     }
+
+    std::scoped_lock lock(_mutex);
     if (!_buffer && !Initialize()) {
         return;
     }
@@ -68,24 +106,33 @@ void VolumeMaskShader::UploadAndBind(const TearState& state) {
     }
 
     ArmorTearVolumeCBData cb{};
-    cb.volumeCount = static_cast<std::uint32_t>((std::min)(state.volumes.size(), kMaxTearVolumes));
-    cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
-    cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-    cb.tearStageNorm = std::clamp(static_cast<float>(state.stage) / 4.0f, 0.0f, 1.0f);
+    if (_hasActiveState) {
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            const auto pos = player->GetPosition();
+            cb.actorWorldPosYaw[0] = pos.x;
+            cb.actorWorldPosYaw[1] = pos.y;
+            cb.actorWorldPosYaw[2] = pos.z;
+            cb.actorWorldPosYaw[3] = player->GetAngleZ();
+        }
 
-    for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
-        const auto& v = state.volumes[i];
-        cb.centerRadius[i][0] = v.localX;
-        cb.centerRadius[i][1] = v.localY;
-        cb.centerRadius[i][2] = v.localZ;
-        cb.centerRadius[i][3] = v.radius;
-        cb.params[i][0] = v.jaggedness;
-        cb.params[i][1] = cb.tearStageNorm;
-        cb.params[i][2] = v.seed;
-        cb.params[i][3] = 0.0f;
+        cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
+        cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
+        cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
+        cb.tearStageNorm = std::clamp(static_cast<float>(_activeState.stage) / 4.0f, 0.0f, 1.0f);
+
+        for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
+            const auto& v = _activeState.volumes[i];
+            cb.centerRadius[i][0] = v.localX;
+            cb.centerRadius[i][1] = v.localY;
+            cb.centerRadius[i][2] = v.localZ;
+            cb.centerRadius[i][3] = v.radius;
+            cb.params[i][0] = v.jaggedness;
+            cb.params[i][1] = cb.tearStageNorm;
+            cb.params[i][2] = v.seed;
+            cb.params[i][3] = 0.0f;
+        }
     }
 
-    std::scoped_lock lock(_mutex);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(context->Map(_buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
         std::memcpy(mapped.pData, &cb, sizeof(cb));
@@ -96,27 +143,12 @@ void VolumeMaskShader::UploadAndBind(const TearState& state) {
 }
 
 void VolumeMaskShader::ClearBinding() {
-    if (!_buffer) {
-        return;
+    {
+        std::scoped_lock lock(_mutex);
+        _hasActiveState = false;
+        _activeState = {};
     }
-    auto* renderer = RE::BSRenderManager::GetSingleton();
-    if (!renderer) {
-        return;
-    }
-    auto* context = reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context);
-    if (!context) {
-        return;
-    }
-
-    ArmorTearVolumeCBData empty{};
-    std::scoped_lock lock(_mutex);
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (SUCCEEDED(context->Map(_buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        std::memcpy(mapped.pData, &empty, sizeof(empty));
-        context->Unmap(_buffer.Get(), 0);
-        ID3D11Buffer* raw = _buffer.Get();
-        context->PSSetConstantBuffers(kConstantBufferSlot, 1, &raw);
-    }
+    UploadCurrentFrame();
 }
 
 }  // namespace ArmorTear

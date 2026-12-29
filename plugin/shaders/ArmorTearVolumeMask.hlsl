@@ -1,5 +1,5 @@
 // Skyrim Armor Tear — Phase 3 Community Shaders 3D Local Volume Masking HLSL
-// Drop-in include for Community Shaders BSLightingShader pixel shader.
+// Drop-in include for Community Shaders Lighting.hlsl pixel shader (PSHADER).
 //
 // Evaluates up to 8 actor-local 3D tear spheres with procedural jagged edges
 // and darkened frayed border shading (mitigating zero-thickness alpha edges).
@@ -11,6 +11,8 @@
 
 cbuffer ArmorTearVolumeCB : register(b13)
 {
+    // xyz = actor true world position (Skyrim units), w = actor yaw angle Z (radians)
+    float4 g_ActorWorldPosYaw;
     // xyz = actor-local hit center (in Skyrim units), w = tear radius
     float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
     // x = jaggedness [0..1], y = intensity [0..1], z = seed, w = unused
@@ -59,11 +61,27 @@ struct ArmorTearEvalResult
     float edgeDarkenFactor; // 1.0 = intact, <1.0 = frayed darkened border
 };
 
-ArmorTearEvalResult EvaluateArmorTearVolume(float3 localPos)
+ArmorTearEvalResult EvaluateArmorTearVolume(float3 trueWorldPos)
 {
     ArmorTearEvalResult result;
     result.shouldDiscard = false;
     result.edgeDarkenFactor = 1.0;
+
+    // Transform true world position into actor-local coordinates
+    float3 rel = trueWorldPos - g_ActorWorldPosYaw.xyz;
+    // Fast spatial reject: ignore pixels far from the target actor (e.g. NPCs)
+    if (dot(rel, rel) > 22500.0) // 150^2 Skyrim units
+    {
+        return result;
+    }
+
+    float s, c;
+    sincos(g_ActorWorldPosYaw.w, s, c);
+    float3 localPos = float3(
+        rel.x * c - rel.y * s,
+        rel.x * s + rel.y * c,
+        rel.z
+    );
 
     [unroll]
     for (uint i = 0; i < ARMOR_TEAR_MAX_VOLUMES; ++i)

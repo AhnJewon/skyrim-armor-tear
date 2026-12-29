@@ -2,7 +2,7 @@
 
 Generates a non-destructive MO2 override copy of Community Shaders' `Lighting.hlsl`
 plus `ArmorTearVolumeMask.hlsl`, wiring 3D local volume discard + frayed border
-darkening into skinned non-skin armor geometry.
+darkening into BOTH TRUE_PBR and non-PBR skinned non-skin armor paths.
 """
 
 from __future__ import annotations
@@ -20,17 +20,18 @@ EVAL_MARKER = "// [SkyrimArmorTear] VolumeMask eval"
 
 INCLUDE_SNIPPET = """
 // [SkyrimArmorTear] VolumeMask include
-#if defined(PIXELSHADER) && defined(SKINNED)
+#if defined(PSHADER) && defined(SKINNED)
 #include "ArmorTearVolumeMask.hlsl"
 #endif
 """
 
 EVAL_SNIPPET = """
 	// [SkyrimArmorTear] VolumeMask eval
-#if defined(PIXELSHADER) && defined(SKINNED) && !defined(FACEGEN) && !defined(SKIN_TINT)
+#if defined(PSHADER) && defined(SKINNED) && !defined(FACEGEN) && !defined(SKIN_TINT) && !defined(SKIN)
 	if (g_TearVolumeCount > 0)
 	{
-		ArmorTearEvalResult tearEval = EvaluateArmorTearVolume(input.WorldPosition.xyz);
+		float3 tearTrueWorldPos = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+		ArmorTearEvalResult tearEval = EvaluateArmorTearVolume(tearTrueWorldPos);
 		if (tearEval.shouldDiscard)
 		{
 			discard;
@@ -46,6 +47,7 @@ class CsShaderPatchResult:
     source_lighting_hlsl: str
     output_lighting_hlsl: str
     output_volume_hlsl: str
+    eval_injections: int = 0
     modified: bool = False
     already_patched: bool = False
     error: str = ""
@@ -55,6 +57,8 @@ def find_cs_lighting_hlsl(mods_dir: Path) -> Path | None:
     """Locate Community Shaders' Shaders/Lighting.hlsl inside an MO2 mods directory."""
     for mod in sorted(mods_dir.iterdir()):
         if not mod.is_dir():
+            continue
+        if mod.name.lower() == "armortear_output":
             continue
         candidate = mod / "Shaders" / "Lighting.hlsl"
         if candidate.is_file():
@@ -92,26 +96,36 @@ def patch_cs_lighting_hlsl(
         res.already_patched = True
         return res
 
-    # Anchor 1: right after AlphaTestRefBuffer (b11) or PerGeometry (b2) in pixel shader
-    anchor_inc = "cbuffer AlphaTestRefBuffer : register(b11)"
+    # Anchor 1: Global scope right before `PS_OUTPUT main(PS_INPUT input` (works for both flat and VR)
+    anchor_inc = "PS_OUTPUT main(PS_INPUT input"
     if anchor_inc in src:
-        idx = src.find(anchor_inc)
-        brace_end = src.find("};", idx)
-        if brace_end == -1:
-            res.error = "Could not locate end of AlphaTestRefBuffer cbuffer."
-            return res
-        insert_pos = brace_end + 2
-        patched = src[:insert_pos] + "\n" + INCLUDE_SNIPPET + src[insert_pos:]
+        patched = src.replace(anchor_inc, INCLUDE_SNIPPET + "\n" + anchor_inc, 1)
     else:
-        patched = INCLUDE_SNIPPET + "\n" + src
+        # Fallback for simplified/synthetic test shaders
+        anchor_fb = "cbuffer AlphaTestRefBuffer : register(b11)"
+        if anchor_fb in src:
+            idx = src.find(anchor_fb)
+            brace_end = src.find("}", idx)
+            if brace_end == -1:
+                res.error = "Could not locate end of AlphaTestRefBuffer cbuffer."
+                return res
+            insert_pos = brace_end + 1
+            if insert_pos < len(src) and src[insert_pos] == ";":
+                insert_pos += 1
+            patched = src[:insert_pos] + "\n" + INCLUDE_SNIPPET + src[insert_pos:]
+        else:
+            patched = INCLUDE_SNIPPET + "\n" + src
 
-    # Anchor 2: right before first `material.BaseColor = baseColor.xyz;`
+    # Anchor 2: Inject before ALL occurrences of `material.BaseColor = baseColor.xyz;`
+    # so BOTH TRUE_PBR and non-PBR (standard Skyrim armor) paths evaluate tear masking!
     anchor_eval = "material.BaseColor = baseColor.xyz;"
-    if anchor_eval not in patched:
+    occurrences = patched.count(anchor_eval)
+    if occurrences == 0:
         res.error = f"Could not locate injection anchor '{anchor_eval}' in Lighting.hlsl."
         return res
 
-    patched = patched.replace(anchor_eval, EVAL_SNIPPET + "\n\t" + anchor_eval, 1)
+    patched = patched.replace(anchor_eval, EVAL_SNIPPET + "\n\t" + anchor_eval)
+    res.eval_injections = occurrences
     res.modified = True
 
     if not dry_run:

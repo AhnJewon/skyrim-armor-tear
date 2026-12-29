@@ -64,9 +64,9 @@ void MaskRenderer::ApplyTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor, c
         if (!act) {
             return;
         }
-        // Phase 3: Upload 3D local tear volumes to D3D11 constant buffer (b11) for CS shader
+        // Phase 3: Upload 3D local tear volumes + start per-frame actor position sync (b13)
         if (act->IsPlayerRef()) {
-            VolumeMaskShader::GetSingleton().UploadAndBind(state);
+            VolumeMaskShader::GetSingleton().SetActiveState(state);
         }
         // Phase 1 fallback: Modulate NiAlphaProperty cutout threshold on armor geometry
         if (auto* root = act->Get3D(false)) {

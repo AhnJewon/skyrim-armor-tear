@@ -14,8 +14,8 @@ void SetupLog() {
     auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
     auto logger = std::make_shared<spdlog::logger>("global", std::move(sink));
     spdlog::set_default_logger(std::move(logger));
-    spdlog::set_level(spdlog::level::info);
-    spdlog::flush_on(spdlog::level::info);
+    spdlog::set_level(spdlog::level::debug);
+    spdlog::flush_on(spdlog::level::debug);
 }
 
 void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {

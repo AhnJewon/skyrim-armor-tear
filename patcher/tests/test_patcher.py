@@ -170,9 +170,11 @@ class PatcherTests(unittest.TestCase):
 
             self.assertEqual(res.error, "")
             self.assertTrue(res.modified)
+            self.assertGreaterEqual(res.eval_injections, 1)
             patched_text = Path(res.output_lighting_hlsl).read_text(encoding="utf-8")
             self.assertIn(INCLUDE_MARKER, patched_text)
             self.assertIn(EVAL_MARKER, patched_text)
+            self.assertIn("defined(PSHADER)", patched_text)
             self.assertTrue(Path(res.output_volume_hlsl).is_file())
 
             rb = mgr.rollback()
