@@ -31,6 +31,7 @@ struct TearState {
     float maxDurability = 100.0f;
     std::uint8_t stage = 0;  // 0 (intact) .. 4 (heavily torn)
     std::uint32_t hitCount = 0;
+    bool locked = false;     // When true, prevents any further tearing or volume growth
     std::vector<TearVolume> volumes;
 };
 
@@ -39,11 +40,13 @@ public:
     static constexpr std::uint32_t kSerializationUniqueID = 'ATRS';
     static constexpr std::uint32_t kRecordTypeStates = 'STAT';
     static constexpr std::uint32_t kRecordVersionV1 = 1;
-    static constexpr std::uint32_t kRecordVersion = 2;
+    static constexpr std::uint32_t kRecordVersionV2 = 2;
+    static constexpr std::uint32_t kRecordVersion = 3;
 
     static DamageStateManager& GetSingleton();
 
     TearState ApplyDamage(RE::FormID actorID, RE::FormID armorID, float damageAmount, const TearVolume& hitVolume);
+    bool ToggleLock(RE::FormID actorID, RE::FormID armorID);
     void Repair(RE::FormID actorID, RE::FormID armorID);
     void RepairAllForActor(RE::FormID actorID);
     std::optional<TearState> GetState(RE::FormID actorID, RE::FormID armorID) const;

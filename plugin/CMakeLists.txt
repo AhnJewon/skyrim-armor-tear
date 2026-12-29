@@ -25,6 +25,7 @@ add_commonlibsse_plugin(
         src/VolumeMaskShader.cpp
         src/MaskRenderer.cpp
         src/HitTracker.cpp
+        src/InputHandler.cpp
 )
 
 target_include_directories(

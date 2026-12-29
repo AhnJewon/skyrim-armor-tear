@@ -1,6 +1,7 @@
 #include "Config.h"
 #include "DamageState.h"
 #include "HitTracker.h"
+#include "InputHandler.h"
 
 namespace {
 
@@ -21,6 +22,7 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
     if (msg->type == SKSE::MessagingInterface::kDataLoaded) {
         ArmorTear::Config::GetSingleton().Load();
         ArmorTear::HitTracker::GetSingleton().Register();
+        ArmorTear::InputHandler::GetSingleton().Register();
         logs::info("SkyrimArmorTear initialized (manifest plugins: {}).",
                    ArmorTear::Config::GetSingleton().GetManifestCount());
     }

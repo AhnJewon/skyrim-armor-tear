@@ -8,6 +8,12 @@ struct Settings {
     bool manifestOnly = false;
     bool enableVolumeShader = true;
     bool repairOnUnequip = false;
+    bool globalLock = false;
+    bool showNotifications = true;
+
+    // DXScanCodes: 0x42 = F8 (Lock/Freeze), 0x43 = F9 (Instant Repair), 0 = disabled
+    std::uint32_t lockHotkey = 0x42;
+    std::uint32_t repairHotkey = 0x43;
 
     float baseDurability = 100.0f;
     float slashMultiplier = 1.35f;

@@ -38,6 +38,11 @@ TearState DamageStateManager::ApplyDamage(
         st.durability = cfg.baseDurability;
     }
 
+    // Preserve exact current tear state if locked per-armor or globally
+    if (st.locked || cfg.globalLock) {
+        return st;
+    }
+
     st.durability = std::max(0.0f, st.durability - std::max(0.0f, damageAmount));
     st.hitCount += 1;
     st.stage = ComputeStage(st.durability, st.maxDurability);
@@ -68,6 +73,19 @@ TearState DamageStateManager::ApplyDamage(
     }
 
     return st;
+}
+
+bool DamageStateManager::ToggleLock(RE::FormID actorID, RE::FormID armorID) {
+    std::scoped_lock lock(_mutex);
+    const auto& cfg = Config::GetSingleton().GetSettings();
+    const ArmorKey key{ actorID, armorID };
+    auto& st = _states[key];
+    if (st.hitCount == 0 && st.maxDurability == 100.0f && st.durability == 100.0f) {
+        st.maxDurability = cfg.baseDurability;
+        st.durability = cfg.baseDurability;
+    }
+    st.locked = !st.locked;
+    return st.locked;
 }
 
 void DamageStateManager::Repair(RE::FormID actorID, RE::FormID armorID) {
@@ -117,14 +135,16 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
         intfc->WriteRecordData(state.maxDurability);
         intfc->WriteRecordData(state.stage);
         intfc->WriteRecordData(state.hitCount);
+        const std::uint8_t lockedByte = state.locked ? 1 : 0;
+        intfc->WriteRecordData(lockedByte);
 
-        const auto volCount = static_cast<std::uint32_t>(std::min(state.volumes.size(), kMaxTearVolumes));
+        const auto volCount = static_cast<std::uint32_t>((std::min)(state.volumes.size(), kMaxTearVolumes));
         intfc->WriteRecordData(volCount);
         for (std::uint32_t v = 0; v < volCount; ++v) {
             intfc->WriteRecordData(state.volumes[v]);
         }
     }
-    logs::info("Saved {} armor tear states (v2 with 3D volumes) to cosave.", count);
+    logs::info("Saved {} armor tear states (v3 with lock + 3D volumes) to cosave.", count);
 }
 
 void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
@@ -136,7 +156,8 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
     std::uint32_t length = 0;
 
     while (intfc->GetNextRecordInfo(type, version, length)) {
-        if (type != kRecordTypeStates || (version != kRecordVersionV1 && version != kRecordVersion)) {
+        if (type != kRecordTypeStates ||
+            (version != kRecordVersionV1 && version != kRecordVersionV2 && version != kRecordVersion)) {
             continue;
         }
 
@@ -160,11 +181,19 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
             }
 
             if (version >= kRecordVersion) {
+                std::uint8_t lockedByte = 0;
+                if (!intfc->ReadRecordData(lockedByte)) {
+                    break;
+                }
+                st.locked = (lockedByte != 0);
+            }
+
+            if (version >= kRecordVersionV2) {
                 std::uint32_t volCount = 0;
                 if (!intfc->ReadRecordData(volCount)) {
                     break;
                 }
-                volCount = std::min<std::uint32_t>(volCount, static_cast<std::uint32_t>(kMaxTearVolumes));
+                volCount = (std::min)<std::uint32_t>(volCount, static_cast<std::uint32_t>(kMaxTearVolumes));
                 st.volumes.resize(volCount);
                 for (std::uint32_t v = 0; v < volCount; ++v) {
                     if (!intfc->ReadRecordData(st.volumes[v])) {

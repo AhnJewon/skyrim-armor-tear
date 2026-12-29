@@ -39,6 +39,11 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.manifestOnly = ini.GetBoolValue("General", "bManifestOnly", _settings.manifestOnly);
     _settings.enableVolumeShader = ini.GetBoolValue("General", "bEnableVolumeShader", _settings.enableVolumeShader);
     _settings.repairOnUnequip = ini.GetBoolValue("General", "bRepairOnUnequip", _settings.repairOnUnequip);
+    _settings.globalLock = ini.GetBoolValue("General", "bLockAllTears", _settings.globalLock);
+    _settings.showNotifications = ini.GetBoolValue("General", "bShowNotifications", _settings.showNotifications);
+
+    _settings.lockHotkey = static_cast<std::uint32_t>(ini.GetLongValue("Hotkeys", "iLockHotkey", _settings.lockHotkey));
+    _settings.repairHotkey = static_cast<std::uint32_t>(ini.GetLongValue("Hotkeys", "iRepairHotkey", _settings.repairHotkey));
 
     _settings.baseDurability = static_cast<float>(ini.GetDoubleValue("Durability", "fBaseDurability", _settings.baseDurability));
     _settings.slashMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fSlashMultiplier", _settings.slashMultiplier));
