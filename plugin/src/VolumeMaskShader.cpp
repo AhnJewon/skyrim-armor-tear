@@ -14,18 +14,19 @@ VolumeMaskShader& VolumeMaskShader::GetSingleton() {
     return instance;
 }
 
-HRESULT STDMETHODCALLTYPE VolumeMaskShader::HookedPresent(
-    IDXGISwapChain* swapChain,
-    UINT syncInterval,
-    UINT flags) {
-    // Runs strictly on the D3D11 render thread at frame boundary (no draw calls in flight).
-    if (Config::GetSingleton().GetSettings().enableVolumeShader) {
-        GetSingleton().RenderThreadUpdate(swapChain);
+void STDMETHODCALLTYPE VolumeMaskShader::HookedPSSetShader(
+    ID3D11DeviceContext* ctx,
+    ID3D11PixelShader* ps,
+    ID3D11ClassInstance* const* classInstances,
+    UINT numClassInstances) {
+    _origPSSetShader(ctx, ps, classInstances, numClassInstances);
+
+    if (ps != nullptr && ctx == _targetContext && Config::GetSingleton().GetSettings().enableVolumeShader) {
+        GetSingleton().OnRenderThreadPSSetShader(ctx);
     }
-    return _origPresent(swapChain, syncInterval, flags);
 }
 
-bool VolumeMaskShader::InstallPresentHook() {
+bool VolumeMaskShader::InstallRenderHook() {
     std::scoped_lock lock(_cpuMutex);
     if (_hookInstalled) {
         return true;
@@ -33,34 +34,35 @@ bool VolumeMaskShader::InstallPresentHook() {
 
     auto* renderer = RE::BSRenderManager::GetSingleton();
     if (!renderer) {
-        logs::warn("BSRenderManager unavailable; cannot install Present hook yet.");
+        logs::warn("BSRenderManager unavailable; cannot install PSSetShader hook yet.");
         return false;
     }
 
-    auto* swapChain = renderer->GetRuntimeData().swapChain;
-    if (!swapChain) {
-        logs::warn("IDXGISwapChain pointer unavailable; VolumeMaskShader hook skipped.");
+    auto* context = reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context);
+    if (!context) {
+        logs::warn("ID3D11DeviceContext pointer unavailable; VolumeMaskShader hook skipped.");
         return false;
     }
 
-    // IDXGISwapChain::Present is vtable slot 8 across DXGI 1.0 - 1.6
-    auto** vtable = *reinterpret_cast<void***>(swapChain);
-    constexpr std::size_t kPresentIndex = 8;
+    // ID3D11DeviceContext::PSSetShader is COM vtable slot 9
+    auto** vtable = *reinterpret_cast<void***>(context);
+    constexpr std::size_t kPSSetShaderIndex = 9;
 
     DWORD oldProtect = 0;
-    if (!VirtualProtect(&vtable[kPresentIndex], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        logs::error("VirtualProtect failed on IDXGISwapChain vtable (err={}).", GetLastError());
+    if (!VirtualProtect(&vtable[kPSSetShaderIndex], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        logs::error("VirtualProtect failed on ID3D11DeviceContext vtable (err={}).", GetLastError());
         return false;
     }
 
-    _origPresent = reinterpret_cast<PresentFn>(vtable[kPresentIndex]);
-    vtable[kPresentIndex] = reinterpret_cast<void*>(&HookedPresent);
+    _targetContext = context;
+    _origPSSetShader = reinterpret_cast<PSSetShaderFn>(vtable[kPSSetShaderIndex]);
+    vtable[kPSSetShaderIndex] = reinterpret_cast<void*>(&HookedPSSetShader);
 
     DWORD dummy = 0;
-    VirtualProtect(&vtable[kPresentIndex], sizeof(void*), oldProtect, &dummy);
+    VirtualProtect(&vtable[kPSSetShaderIndex], sizeof(void*), oldProtect, &dummy);
 
     _hookInstalled = true;
-    logs::info("Installed render-thread IDXGISwapChain::Present hook (slot b{}, game thread={}).",
+    logs::info("Installed render-thread ID3D11DeviceContext::PSSetShader hook (slot b{}, game tid={}).",
                kConstantBufferSlot, GetCurrentThreadId());
     return true;
 }
@@ -135,7 +137,7 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
 
 void VolumeMaskShader::SetActiveState(const TearState& state) {
     if (!_hookInstalled) {
-        InstallPresentHook();
+        InstallRenderHook();
     }
     {
         std::scoped_lock lock(_cpuMutex);
@@ -159,23 +161,19 @@ void VolumeMaskShader::ClearBinding() {
     _cbDirty.store(true, std::memory_order_release);
 }
 
-void VolumeMaskShader::RenderThreadUpdate(IDXGISwapChain* swapChain) {
-    if (!swapChain) {
-        return;
-    }
-
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    if (FAILED(swapChain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(device.GetAddressOf()))) || !device) {
-        return;
-    }
-
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    device->GetImmediateContext(context.GetAddressOf());
-    if (!context) {
-        return;
+void VolumeMaskShader::OnRenderThreadPSSetShader(ID3D11DeviceContext* ctx) {
+    if (!_loggedFirstHookCall) {
+        _loggedFirstHookCall = true;
+        logs::info("HookedPSSetShader first call on render thread (tid={}).", GetCurrentThreadId());
     }
 
     if (!_buffer) {
+        auto* renderer = RE::BSRenderManager::GetSingleton();
+        auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
+        if (!device) {
+            return;
+        }
+
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = sizeof(ArmorTearVolumeCBData);
         desc.Usage = D3D11_USAGE_DYNAMIC;
@@ -184,14 +182,14 @@ void VolumeMaskShader::RenderThreadUpdate(IDXGISwapChain* swapChain) {
 
         const HRESULT hr = device->CreateBuffer(&desc, nullptr, _buffer.GetAddressOf());
         if (FAILED(hr)) {
-            if (!_loggedRenderInit) {
-                _loggedRenderInit = true;
-                logs::error("RenderThread CreateBuffer failed (HRESULT=0x{:08X}).", static_cast<std::uint32_t>(hr));
+            if (!_loggedBufferInit) {
+                _loggedBufferInit = true;
+                logs::error("CreateBuffer failed on render thread (HRESULT=0x{:08X}).", static_cast<std::uint32_t>(hr));
             }
             return;
         }
-        if (!_loggedRenderInit) {
-            _loggedRenderInit = true;
+        if (!_loggedBufferInit) {
+            _loggedBufferInit = true;
             logs::info("Created ArmorTearVolumeCB on render thread (tid={}, slot b{}, {} bytes).",
                        GetCurrentThreadId(), kConstantBufferSlot, sizeof(ArmorTearVolumeCBData));
         }
@@ -204,15 +202,23 @@ void VolumeMaskShader::RenderThreadUpdate(IDXGISwapChain* swapChain) {
             localCopy = _stagedCB;
         }
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(context->Map(_buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        if (SUCCEEDED(ctx->Map(_buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
-            context->Unmap(_buffer.Get(), 0);
+            ctx->Unmap(_buffer.Get(), 0);
+
+            if (!_loggedFirstUpload && localCopy.volumeCount > 0) {
+                _loggedFirstUpload = true;
+                logs::info("First GPU CB13 upload succeeded (tid={}, volumeCount={}, playerPos=({:.1f},{:.1f},{:.1f}), yaw={:.2f}).",
+                           GetCurrentThreadId(), localCopy.volumeCount,
+                           localCopy.actorWorldPosYaw[0], localCopy.actorWorldPosYaw[1],
+                           localCopy.actorWorldPosYaw[2], localCopy.actorWorldPosYaw[3]);
+            }
         }
     }
 
-    // Bind slot b13 every frame on the render thread so it stays valid for the upcoming frame's lighting passes
+    // Bind slot b13 right after PSSetShader so Lighting.hlsl always sees live CB13 data
     ID3D11Buffer* raw = _buffer.Get();
-    context->PSSetConstantBuffers(kConstantBufferSlot, 1, &raw);
+    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &raw);
 }
 
 }  // namespace ArmorTear

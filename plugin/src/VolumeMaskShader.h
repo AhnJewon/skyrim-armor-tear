@@ -8,7 +8,6 @@
 
 #include <atomic>
 #include <d3d11.h>
-#include <dxgi.h>
 #include <wrl/client.h>
 
 namespace ArmorTear {
@@ -32,24 +31,35 @@ public:
 
     static VolumeMaskShader& GetSingleton();
 
-    // Installs the IDXGISwapChain::Present vtable hook so all D3D11 calls run strictly on the render thread.
-    bool InstallPresentHook();
+    // Hooks ID3D11DeviceContext::PSSetShader (vtable slot 9) on the game's real D3D11 immediate context.
+    // Works with Streamline D3D12 Frame Generation proxy and guarantees all D3D11 calls run on the render thread.
+    bool InstallRenderHook();
 
     // Game-thread only: stages CPU data (zero D3D11 calls here).
     void SetActiveState(const TearState& state);
     void ClearBinding();
 
-    // Render-thread only (invoked from HookedPresent): uploads staged CB and binds slot b13.
-    void RenderThreadUpdate(IDXGISwapChain* swapChain);
+    // Render-thread only (invoked from HookedPSSetShader).
+    void OnRenderThreadPSSetShader(ID3D11DeviceContext* ctx);
 
 private:
     VolumeMaskShader() = default;
     void StageCPUDataFromGameThread();
     void EnsureTickerStarted();
 
-    using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
-    static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
-    static inline PresentFn _origPresent = nullptr;
+    using PSSetShaderFn = void(STDMETHODCALLTYPE*)(
+        ID3D11DeviceContext*,
+        ID3D11PixelShader*,
+        ID3D11ClassInstance* const*,
+        UINT);
+    static void STDMETHODCALLTYPE HookedPSSetShader(
+        ID3D11DeviceContext* ctx,
+        ID3D11PixelShader* ps,
+        ID3D11ClassInstance* const* classInstances,
+        UINT numClassInstances);
+
+    static inline PSSetShaderFn _origPSSetShader = nullptr;
+    static inline ID3D11DeviceContext* _targetContext = nullptr;
 
     std::mutex _cpuMutex;
     TearState _activeState{};
@@ -62,7 +72,9 @@ private:
 
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
     Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
-    bool _loggedRenderInit = false;
+    bool _loggedFirstHookCall = false;
+    bool _loggedBufferInit = false;
+    bool _loggedFirstUpload = false;
 };
 
 }  // namespace ArmorTear
