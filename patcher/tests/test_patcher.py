@@ -148,6 +148,38 @@ class PatcherTests(unittest.TestCase):
             self.assertEqual(res.error, "")
             self.assertIn(res.backend, {"pynifly", "plan_only"})
 
+    def test_phase3_cs_shader_patch_and_rollback(self) -> None:
+        from armor_tear_patcher.cs_shader_patcher import INCLUDE_MARKER, EVAL_MARKER, patch_cs_lighting_hlsl
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lighting = root / "Lighting.hlsl"
+            lighting.write_text(
+                "cbuffer AlphaTestRefBuffer : register(b11) { float ref; };\n"
+                "void main() {\n\tfloat4 baseColor = 1;\n\tmaterial.BaseColor = baseColor.xyz;\n}\n",
+                encoding="utf-8",
+            )
+            vol = root / "ArmorTearVolumeMask.hlsl"
+            vol.write_text("// volume shader\n", encoding="utf-8")
+            out_dir = root / "ArmorTear_Output"
+
+            mgr = BackupManager(out_dir / ".armor_tear_backups")
+            sess = mgr.begin_snapshot("cs-test", output_dir=out_dir)
+            res = patch_cs_lighting_hlsl(lighting, vol, out_dir, dry_run=False, snapshot=sess)
+            sess.commit()
+
+            self.assertEqual(res.error, "")
+            self.assertTrue(res.modified)
+            patched_text = Path(res.output_lighting_hlsl).read_text(encoding="utf-8")
+            self.assertIn(INCLUDE_MARKER, patched_text)
+            self.assertIn(EVAL_MARKER, patched_text)
+            self.assertTrue(Path(res.output_volume_hlsl).is_file())
+
+            rb = mgr.rollback()
+            self.assertEqual(rb.errors, [])
+            self.assertEqual(rb.deleted_files, 2)
+            self.assertFalse(Path(res.output_lighting_hlsl).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

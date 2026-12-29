@@ -49,6 +49,8 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
 
     _settings.baseTearRadius = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fBaseTearRadius", _settings.baseTearRadius));
     _settings.maxTearRadius = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fMaxTearRadius", _settings.maxTearRadius));
+    _settings.minTearHeightZ = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fMinTearHeightZ", _settings.minTearHeightZ));
+    _settings.maxTearHeightZ = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fMaxTearHeightZ", _settings.maxTearHeightZ));
     _settings.edgeDarkenWidth = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenWidth", _settings.edgeDarkenWidth));
     _settings.edgeDarkenStrength = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenStrength", _settings.edgeDarkenStrength));
 

@@ -17,8 +17,10 @@ struct Settings {
     float minHitDamage = 2.0f;
 
     // Phase 3: 3D local volume masking parameters (Skyrim units)
-    float baseTearRadius = 6.5f;
-    float maxTearRadius = 18.0f;
+    float baseTearRadius = 7.5f;
+    float maxTearRadius = 24.0f;
+    float minTearHeightZ = 48.0f;   // Lower pelvis / groin height
+    float maxTearHeightZ = 106.0f;  // Upper chest / shoulder height
     float edgeDarkenWidth = 2.2f;
     float edgeDarkenStrength = 0.45f;
 

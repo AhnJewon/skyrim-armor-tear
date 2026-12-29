@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "DamageState.h"
 
 #include <d3d11.h>
@@ -7,7 +11,7 @@
 
 namespace ArmorTear {
 
-// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b11)
+// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b13)
 struct alignas(16) ArmorTearVolumeCBData {
     float centerRadius[kMaxTearVolumes][4]{};
     float params[kMaxTearVolumes][4]{};
@@ -21,7 +25,8 @@ static_assert(sizeof(ArmorTearVolumeCBData) % 16 == 0, "D3D11 constant buffer mu
 
 class VolumeMaskShader {
 public:
-    static constexpr UINT kConstantBufferSlot = 11;
+    // Slot b13 avoids b0-b2, b11 (AlphaTestRefBuffer), and b12 (PerFrame) in Community Shaders Lighting.hlsl
+    static constexpr UINT kConstantBufferSlot = 13;
 
     static VolumeMaskShader& GetSingleton();
 

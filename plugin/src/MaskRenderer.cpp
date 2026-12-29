@@ -16,13 +16,19 @@ void MaskRenderer::TraverseAndApplyAlpha(RE::NiAVObject* node, std::uint8_t thre
     }
 
     if (auto* geom = node->AsGeometry()) {
-        // Avoid touching skin/body shapes (BSLightingShaderProperty with kFace / kSkinTint)
+        // Avoid touching skin/body shapes (kFace flag or SkinTint/FaceGen material feature)
         bool isSkin = false;
         if (auto* effect = geom->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get()) {
             if (auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(effect)) {
-                if (shader->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace,
-                                      RE::BSShaderProperty::EShaderPropertyFlag::kSkinTint)) {
+                if (shader->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace)) {
                     isSkin = true;
+                } else if (auto* mat = shader->material) {
+                    const auto feat = mat->GetFeature();
+                    if (feat == RE::BSShaderMaterial::Feature::kSkinTint ||
+                        feat == RE::BSShaderMaterial::Feature::kFaceGen ||
+                        feat == RE::BSShaderMaterial::Feature::kFaceGenRGBTint) {
+                        isSkin = true;
+                    }
                 }
             }
         }

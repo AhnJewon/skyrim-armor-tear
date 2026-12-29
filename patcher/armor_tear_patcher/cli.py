@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .backup import BackupManager
+from .cs_shader_patcher import find_cs_lighting_hlsl, patch_cs_lighting_hlsl
 from .nif_patcher import is_pynifly_available, patch_nif_file
 from .osp_patcher import patch_osp_disable_zaps
 from .scanner import (
@@ -140,6 +141,36 @@ def cmd_patch_nif(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_patch_cs_shader(args: argparse.Namespace) -> int:
+    lighting_path = Path(args.lighting_hlsl) if args.lighting_hlsl else find_cs_lighting_hlsl(Path(args.mods_dir))
+    if lighting_path is None:
+        print("[ERROR] Could not locate Community Shaders Lighting.hlsl.")
+        return 1
+
+    volume_hlsl = Path(args.volume_hlsl) if args.volume_hlsl else (
+        Path(__file__).resolve().parents[2] / "plugin" / "shaders" / "ArmorTearVolumeMask.hlsl"
+    )
+    out_dir = Path(args.output_dir)
+
+    session = None
+    if not args.dry_run:
+        mgr = BackupManager(out_dir / ".armor_tear_backups")
+        session = mgr.begin_snapshot(label="patch-cs-shader", output_dir=out_dir)
+
+    res = patch_cs_lighting_hlsl(lighting_path, volume_hlsl, out_dir, dry_run=args.dry_run, snapshot=session)
+    if res.error:
+        print(f"[ERROR] {res.error}")
+        return 1
+    if session is not None:
+        snap = session.commit()
+        if snap:
+            print(f"[BACKUP] Snapshot saved: {snap.snapshot_id} ({snap.file_count} files tracked)")
+
+    mode = "DRY-RUN" if args.dry_run else "APPLIED"
+    print(f"[{mode}] Community Shaders Lighting.hlsl patched -> {res.output_lighting_hlsl}")
+    return 0
+
+
 def cmd_backups(args: argparse.Namespace) -> int:
     mgr = BackupManager(Path(args.output_dir) / ".armor_tear_backups")
     snaps = mgr.list_snapshots()
@@ -202,6 +233,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_nif.add_argument("--body-offset", type=float, default=-0.05, help="Negative normal offset for replaced body.")
     p_nif.add_argument("--dry-run", action="store_true", help="Inspect without writing files.")
     p_nif.set_defaults(func=cmd_patch_nif)
+
+    p_cs = sub.add_parser("patch-cs-shader", help="Phase 3: Generate Community Shaders Lighting.hlsl override.")
+    p_cs.add_argument("--mods-dir", required=True, help="Path to MO2 mods directory (to locate CS Lighting.hlsl).")
+    p_cs.add_argument("--lighting-hlsl", help="Explicit path to Community Shaders Lighting.hlsl.")
+    p_cs.add_argument("--volume-hlsl", help="Explicit path to ArmorTearVolumeMask.hlsl.")
+    p_cs.add_argument("--output-dir", required=True, help="Output MO2 mod folder for patched Shaders/.")
+    p_cs.add_argument("--dry-run", action="store_true", help="Inspect without writing files.")
+    p_cs.set_defaults(func=cmd_patch_cs_shader)
 
     p_bk = sub.add_parser("backups", help="List available backup snapshots.")
     p_bk.add_argument("--output-dir", required=True, help="Patch output folder containing .armor_tear_backups.")

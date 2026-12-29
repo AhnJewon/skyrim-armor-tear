@@ -1,6 +1,7 @@
 #include "VolumeMaskShader.h"
 
 #include "Config.h"
+#include "RE/R/Renderer.h"
 
 namespace ArmorTear {
 
@@ -67,7 +68,7 @@ void VolumeMaskShader::UploadAndBind(const TearState& state) {
     }
 
     ArmorTearVolumeCBData cb{};
-    cb.volumeCount = static_cast<std::uint32_t>(std::min(state.volumes.size(), kMaxTearVolumes));
+    cb.volumeCount = static_cast<std::uint32_t>((std::min)(state.volumes.size(), kMaxTearVolumes));
     cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
     cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
     cb.tearStageNorm = std::clamp(static_cast<float>(state.stage) / 4.0f, 0.0f, 1.0f);

@@ -9,7 +9,7 @@
 
 #define ARMOR_TEAR_MAX_VOLUMES 8
 
-cbuffer ArmorTearVolumeCB : register(b11)
+cbuffer ArmorTearVolumeCB : register(b13)
 {
     // xyz = actor-local hit center (in Skyrim units), w = tear radius
     float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
