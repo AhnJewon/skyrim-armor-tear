@@ -112,10 +112,21 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
     std::uint32_t familyBase = 6u;  // Default: Rip (creature bite / blunt / unknown)
     float baseJagged = 0.85f;
 
+    bool isNonHumanoidBeast = false;
+    if (event->cause) {
+        if (auto* attacker = event->cause->As<RE::Actor>()) {
+            isNonHumanoidBeast = !attacker->HasKeywordString("ActorTypeNPC");
+        }
+    }
+
     if (auto* srcForm = RE::TESForm::LookupByID(event->source)) {
         if (auto* weap = srcForm->As<RE::TESObjectWEAP>()) {
             const auto wtype = weap->GetWeaponType();
-            if (wtype == RE::WEAPON_TYPE::kOneHandSword ||
+            if (isNonHumanoidBeast && wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
+                // Beast bites/mauls (wolves, bears, sabrecats): Rip (6..8)
+                familyBase = 6u;
+                baseJagged = 0.86f;
+            } else if (wtype == RE::WEAPON_TYPE::kOneHandSword ||
                 wtype == RE::WEAPON_TYPE::kTwoHandSword ||
                 wtype == RE::WEAPON_TYPE::kOneHandDagger) {
                 familyBase = isPower ? 3u : 0u;

@@ -25,7 +25,7 @@ struct Settings {
     // Phase 3: 3D local volume masking parameters (Skyrim units)
     float baseTearRadius = 4.5f;
     float maxTearRadius = 12.0f;
-    float minTearHeightZ = 62.0f;   // Upper thigh / pelvis / groin height (above thigh-high boot zap line)
+    float minTearHeightZ = 66.0f;   // Upper thigh / pelvis / groin height (above thigh-high boot zap line)
     float maxTearHeightZ = 106.0f;  // Upper chest / shoulder height
     float edgeDarkenWidth = 2.2f;
     float edgeDarkenStrength = 0.45f;
