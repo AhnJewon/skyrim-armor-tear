@@ -30,8 +30,10 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
     vol.localX = std::sin(localAngle) * torsoRadius;
     vol.localY = std::cos(localAngle) * torsoRadius;
 
-    // Deterministic height variation across configurable lower-to-upper body Z range
-    const std::uint32_t hash = (event->source * 2654435761u) ^ target->GetFormID() ^ static_cast<std::uint32_t>(tearDmg * 17.0f);
+    // Varied height across configurable lower-to-upper body Z range (seeded per hit so repeated hits spread naturally)
+    static std::atomic<std::uint32_t> hitSeq{ 0 };
+    const std::uint32_t seq = hitSeq.fetch_add(1, std::memory_order_relaxed);
+    const std::uint32_t hash = ((event->source + seq * 131u + 1u) * 2654435761u) ^ target->GetFormID() ^ static_cast<std::uint32_t>(tearDmg * 17.0f);
     const float normZ = static_cast<float>(hash % 100u) / 100.0f;
     const float minZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
     const float maxZ = (std::max)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
