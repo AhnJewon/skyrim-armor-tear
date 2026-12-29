@@ -434,7 +434,7 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
 }
 
 void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
-    if (!_hasActiveState.load(std::memory_order_relaxed) || !pass || !IsPlayerArmorGeometry(pass->geometry)) {
+    if (!pass) {
         return;
     }
 
@@ -445,21 +445,62 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    // Distinguish camera depth prepass from shadow maps: shadow maps use square viewports (e.g. 2048x2048)
+    const bool active = _hasActiveState.load(std::memory_order_relaxed);
+    if (active && _cbDirty.exchange(false, std::memory_order_acq_rel)) {
+        ArmorTearVolumeCBData localCopy{};
+        {
+            std::scoped_lock lock(_cpuMutex);
+            localCopy = _stagedCB;
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
+            ctx->Unmap(_activeBuffer.Get(), 0);
+        }
+    }
+
+    const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
+
+    // Always bind CB13 so patched Utility.hlsl RENDER_DEPTH PS gets active tear volumes
+    // for player armor and zeroed CB13 for all other meshes (never clobbering b12!).
+    ID3D11Buffer* cb13 = useActive ? _activeBuffer.Get() : _emptyBuffer.Get();
+    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &cb13);
+
+    if (!useActive) {
+        return;
+    }
+
     D3D11_VIEWPORT vp{};
     UINT numVP = 1;
     ctx->RSGetViewports(&numVP, &vp);
-    if (numVP == 0 || vp.Width < 64.0f || vp.Height < 64.0f || std::fabs(vp.Width - vp.Height) < 2.0f) {
-        return;
-    }
+    const bool isSquareOrInvalid = (numVP == 0 || vp.Width < 64.0f || vp.Height < 64.0f || std::fabs(vp.Width - vp.Height) < 2.0f);
 
-    // Only replace null PS (opaque depth-only prepass) so existing alpha-tested cutout PS isn't overwritten
     ctx->PSGetShader(_savedUtilPS.ReleaseAndGetAddressOf(), nullptr, nullptr);
-    if (_savedUtilPS != nullptr) {
+    const bool hasExistingPS = (_savedUtilPS != nullptr);
+
+    if (hasExistingPS) {
+        // Patched Utility.hlsl PS is already bound (e.g. RENDER_DEPTH / ALPHA_TEST) and reads CB13 directly.
+        // Do NOT replace PS or b12 (PerFrame).
         _savedUtilPS.Reset();
+        if (!_loggedFirstUtilCB13) {
+            _loggedFirstUtilCB13 = true;
+            logs::info("Bound CB13 to existing Utility.hlsl PS on player armor (passEnum=0x{:X}, vp={}x{}, tid={}).",
+                       pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
+        }
         return;
     }
 
+    if (isSquareOrInvalid) {
+        if (!_loggedFirstUtilSkip) {
+            _loggedFirstUtilSkip = true;
+            logs::info("Skipped null-PS depth override on square/shadow viewport (passEnum=0x{:X}, vp={}x{}, numVP={}).",
+                       pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), numVP);
+        }
+        return;
+    }
+
+    // Fallback for hardware depth-only opaque prepass (PS == nullptr) on camera viewport:
+    // bind our SV_Position-only ArmorTearDepthPS + b12 + b13.
     DepthTearCBData depthData{};
     ArmorTearVolumeCBData volCopy{};
     bool matOk = false;
@@ -486,26 +527,16 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         ctx->Unmap(_depthCB.Get(), 0);
     }
 
-    if (_cbDirty.exchange(false, std::memory_order_acq_rel)) {
-        D3D11_MAPPED_SUBRESOURCE mappedVol{};
-        if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedVol))) {
-            std::memcpy(mappedVol.pData, &volCopy, sizeof(volCopy));
-            ctx->Unmap(_activeBuffer.Get(), 0);
-        }
-    }
-
     ctx->PSGetConstantBuffers(kDepthCBSlot, 1, _savedUtilCB12.ReleaseAndGetAddressOf());
     ID3D11Buffer* dcb = _depthCB.Get();
-    ID3D11Buffer* acb = _activeBuffer.Get();
     ctx->PSSetConstantBuffers(kDepthCBSlot, 1, &dcb);
-    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &acb);
     ctx->PSSetShader(_depthTearPS.Get(), nullptr, 0);
     _utilPSOverridden = true;
 
     if (!_loggedFirstDepthPS) {
         _loggedFirstDepthPS = true;
-        logs::info("Bound ArmorTearDepthPS on camera depth prepass (vp={}x{}, tid={}).",
-                   static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
+        logs::info("Bound ArmorTearDepthPS fallback on null-PS camera depth prepass (passEnum=0x{:X}, vp={}x{}, tid={}).",
+                   pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
     }
 }
 

@@ -107,6 +107,8 @@ private:
     bool _loggedFirstUpload = false;
     bool _loggedFirstArmorBind = false;
     bool _loggedFirstDepthPS = false;
+    bool _loggedFirstUtilCB13 = false;
+    bool _loggedFirstUtilSkip = false;
 };
 
 }  // namespace ArmorTear
