@@ -37,6 +37,8 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.enabled = ini.GetBoolValue("General", "bEnabled", _settings.enabled);
     _settings.playerOnly = ini.GetBoolValue("General", "bPlayerOnly", _settings.playerOnly);
     _settings.manifestOnly = ini.GetBoolValue("General", "bManifestOnly", _settings.manifestOnly);
+    _settings.enableVolumeShader = ini.GetBoolValue("General", "bEnableVolumeShader", _settings.enableVolumeShader);
+    _settings.repairOnUnequip = ini.GetBoolValue("General", "bRepairOnUnequip", _settings.repairOnUnequip);
 
     _settings.baseDurability = static_cast<float>(ini.GetDoubleValue("Durability", "fBaseDurability", _settings.baseDurability));
     _settings.slashMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fSlashMultiplier", _settings.slashMultiplier));
@@ -44,6 +46,11 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.magicMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fMagicMultiplier", _settings.magicMultiplier));
     _settings.powerAttackMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fPowerAttackMultiplier", _settings.powerAttackMultiplier));
     _settings.minHitDamage = static_cast<float>(ini.GetDoubleValue("Durability", "fMinHitDamage", _settings.minHitDamage));
+
+    _settings.baseTearRadius = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fBaseTearRadius", _settings.baseTearRadius));
+    _settings.maxTearRadius = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fMaxTearRadius", _settings.maxTearRadius));
+    _settings.edgeDarkenWidth = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenWidth", _settings.edgeDarkenWidth));
+    _settings.edgeDarkenStrength = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenStrength", _settings.edgeDarkenStrength));
 
     for (std::size_t i = 0; i < 5; ++i) {
         const auto key = "iStage" + std::to_string(i) + "AlphaThreshold";

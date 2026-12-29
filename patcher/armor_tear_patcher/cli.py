@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .backup import BackupManager
+from .nif_patcher import is_pynifly_available, patch_nif_file
 from .osp_patcher import patch_osp_disable_zaps
 from .scanner import (
     build_manifest,
@@ -88,6 +89,57 @@ def cmd_patch_osp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_patch_nif(args: argparse.Namespace) -> int:
+    mod_dirs = _resolve_mod_dirs(Path(args.mods_dir), Path(args.modlist) if args.modlist else None, args.separator)
+    out_dir = Path(args.output_dir)
+    ref_body = Path(args.reference_body) if args.reference_body else None
+
+    session = None
+    if not args.dry_run:
+        mgr = BackupManager(out_dir / ".armor_tear_backups")
+        session = mgr.begin_snapshot(label=f"patch-nif ({len(mod_dirs)} mods)", output_dir=out_dir)
+
+    backend = "pynifly" if is_pynifly_available() else "plan_only"
+    total_nifs = 0
+    patched_nifs = 0
+    alpha_injected = 0
+    sheer_preserved = 0
+    needs_pynifly = 0
+
+    for d in mod_dirs:
+        for nif in d.rglob("*.nif"):
+            rel = nif.relative_to(d)
+            out_nif = out_dir / rel
+            res = patch_nif_file(
+                nif,
+                out_nif,
+                reference_body_nif=ref_body,
+                body_normal_offset=args.body_offset,
+                dry_run=args.dry_run,
+                snapshot=session,
+            )
+            total_nifs += 1
+            if res.modified:
+                patched_nifs += 1
+                alpha_injected += res.alpha_injected
+                sheer_preserved += res.sheer_preserved
+            elif res.backend == "plan_only" and res.notes and "Needs NiAlphaProperty" in res.notes[0]:
+                needs_pynifly += 1
+
+    if session is not None:
+        snap = session.commit()
+        if snap:
+            print(f"[BACKUP] Snapshot saved: {snap.snapshot_id} ({snap.file_count} files tracked)")
+
+    mode = "DRY-RUN" if args.dry_run else "APPLIED"
+    print(f"[{mode}] Backend={backend} | Scanned {total_nifs} .nif files")
+    if backend == "pynifly":
+        print(f"  Patched NIFs: {patched_nifs} | NiAlphaProperty injected: {alpha_injected} | Sheer preserved: {sheer_preserved}")
+    else:
+        print(f"  NIFs needing NiAlphaProperty: {needs_pynifly} (install PyNifly to execute binary .nif injection)")
+    return 0
+
+
 def cmd_backups(args: argparse.Namespace) -> int:
     mgr = BackupManager(Path(args.output_dir) / ".armor_tear_backups")
     snaps = mgr.list_snapshots()
@@ -140,6 +192,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_osp.add_argument("--dry-run", action="store_true", help="Inspect without writing files.")
     p_osp.add_argument("--verbose", action="store_true", help="Print every patched .osp file.")
     p_osp.set_defaults(func=cmd_patch_osp)
+
+    p_nif = sub.add_parser("patch-nif", help="Phase 2: Inject NiAlphaProperty and optional full-body swap on .nif files.")
+    p_nif.add_argument("--mods-dir", required=True, help="Path to MO2 mods directory.")
+    p_nif.add_argument("--modlist", help="Optional path to MO2 profile modlist.txt.")
+    p_nif.add_argument("--separator", help="Optional MO2 separator name to filter mods under it.")
+    p_nif.add_argument("--output-dir", required=True, help="Output MO2 mod folder for patched .nif files.")
+    p_nif.add_argument("--reference-body", help="Optional full-body reference .nif (e.g. CBBE 3BA Zeroed).")
+    p_nif.add_argument("--body-offset", type=float, default=-0.05, help="Negative normal offset for replaced body.")
+    p_nif.add_argument("--dry-run", action="store_true", help="Inspect without writing files.")
+    p_nif.set_defaults(func=cmd_patch_nif)
 
     p_bk = sub.add_parser("backups", help="List available backup snapshots.")
     p_bk.add_argument("--output-dir", required=True, help="Patch output folder containing .armor_tear_backups.")

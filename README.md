@@ -57,7 +57,7 @@ cmake --build --preset release-msvc --config Release
 
 ## 로드맵
 
-- [x] **v0.1 (초기 구현)**: 오프라인 `.osp`/`.nif` 스캐너, Zap 해제 패처, 매니페스트 생성기, `CommonLibSSE-NG` SKSE 플러그인 코어(피격 추적·내구도·Cosave·Phase 1 알파 임계값 제어) 및 GitHub Actions CI
-- [ ] **Phase 2**: 단독 `.nif` `NiAlphaProperty` 자동 주입(`nifly` 연동) 및 비풀바디 바디 메쉬 교체
-- [ ] **Phase 3**: Community Shaders 기반 3D 로컬 볼륨 마스킹 셰이더(피격 부위 국소 찢김)
-- [ ] **Phase 4**: 수리 루프(대장간/수리 키트/MCM) 및 찢김 경계면 디테일 보강
+- [x] **v0.1**: 오프라인 `.osp`/`.nif` 스캐너, Zap 해제 패처, 매니페스트 생성기, 스냅샷 백업/원복(Rollback), 데스크톱 GUI(`Launch_ArmorTear_GUI.bat`), `CommonLibSSE-NG` SKSE 플러그인 코어
+- [x] **Phase 2**: 단독 `.nif` `NiAlphaProperty` 자동 주입(`PyNifly` 연동, 시스루 파츠 보존) 및 비풀바디 바디 교체 + 정점 음수 법선 오프셋(`nif_patcher.py` / `patch-nif`)
+- [x] **Phase 3**: Community Shaders 기반 3D 로컬 볼륨 마스킹(`VolumeMaskShader` D3D11 상수 버퍼 `b11` + `ArmorTearVolumeMask.hlsl` 찢김/경계면 어둡게 처리) + 피격 방향별 3D 볼륨 추적 + SKSE Cosave v2 직렬화
+- [ ] **Phase 4**: 인게임 수리 루프(대장간/수리 키트/MCM) 및 실기(in-game) 튜닝

@@ -2,6 +2,8 @@
 
 #include "Config.h"
 
+#include <cmath>
+
 namespace ArmorTear {
 
 DamageStateManager& DamageStateManager::GetSingleton() {
@@ -21,7 +23,11 @@ std::uint8_t DamageStateManager::ComputeStage(float durability, float maxDurabil
     return 4;
 }
 
-TearState DamageStateManager::ApplyDamage(RE::FormID actorID, RE::FormID armorID, float damageAmount) {
+TearState DamageStateManager::ApplyDamage(
+    RE::FormID actorID,
+    RE::FormID armorID,
+    float damageAmount,
+    const TearVolume& hitVolume) {
     std::scoped_lock lock(_mutex);
     const auto& cfg = Config::GetSingleton().GetSettings();
     const ArmorKey key{ actorID, armorID };
@@ -35,6 +41,32 @@ TearState DamageStateManager::ApplyDamage(RE::FormID actorID, RE::FormID armorID
     st.durability = std::max(0.0f, st.durability - std::max(0.0f, damageAmount));
     st.hitCount += 1;
     st.stage = ComputeStage(st.durability, st.maxDurability);
+
+    // Merge into nearby tear volume if within merge distance, otherwise append up to kMaxTearVolumes
+    bool merged = false;
+    for (auto& existing : st.volumes) {
+        const float dx = existing.localX - hitVolume.localX;
+        const float dy = existing.localY - hitVolume.localY;
+        const float dz = existing.localZ - hitVolume.localZ;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (dist < existing.radius * 0.85f) {
+            existing.radius = std::min(cfg.maxTearRadius, existing.radius + hitVolume.radius * 0.35f);
+            existing.jaggedness = std::clamp(std::max(existing.jaggedness, hitVolume.jaggedness), 0.0f, 1.0f);
+            merged = true;
+            break;
+        }
+    }
+
+    if (!merged) {
+        if (st.volumes.size() < kMaxTearVolumes) {
+            st.volumes.push_back(hitVolume);
+        } else {
+            // Expand the oldest volume when cap is reached
+            auto& oldest = st.volumes[st.hitCount % kMaxTearVolumes];
+            oldest.radius = std::min(cfg.maxTearRadius, oldest.radius + 1.5f);
+        }
+    }
+
     return st;
 }
 
@@ -85,8 +117,14 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
         intfc->WriteRecordData(state.maxDurability);
         intfc->WriteRecordData(state.stage);
         intfc->WriteRecordData(state.hitCount);
+
+        const auto volCount = static_cast<std::uint32_t>(std::min(state.volumes.size(), kMaxTearVolumes));
+        intfc->WriteRecordData(volCount);
+        for (std::uint32_t v = 0; v < volCount; ++v) {
+            intfc->WriteRecordData(state.volumes[v]);
+        }
     }
-    logs::info("Saved {} armor tear states to cosave.", count);
+    logs::info("Saved {} armor tear states (v2 with 3D volumes) to cosave.", count);
 }
 
 void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
@@ -98,7 +136,7 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
     std::uint32_t length = 0;
 
     while (intfc->GetNextRecordInfo(type, version, length)) {
-        if (type != kRecordTypeStates || version != kRecordVersion) {
+        if (type != kRecordTypeStates || (version != kRecordVersionV1 && version != kRecordVersion)) {
             continue;
         }
 
@@ -121,13 +159,27 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                 break;
             }
 
+            if (version >= kRecordVersion) {
+                std::uint32_t volCount = 0;
+                if (!intfc->ReadRecordData(volCount)) {
+                    break;
+                }
+                volCount = std::min<std::uint32_t>(volCount, static_cast<std::uint32_t>(kMaxTearVolumes));
+                st.volumes.resize(volCount);
+                for (std::uint32_t v = 0; v < volCount; ++v) {
+                    if (!intfc->ReadRecordData(st.volumes[v])) {
+                        break;
+                    }
+                }
+            }
+
             RE::FormID newActor = 0;
             RE::FormID newArmor = 0;
             if (intfc->ResolveFormID(oldActor, newActor) && intfc->ResolveFormID(oldArmor, newArmor)) {
-                mgr._states[ArmorKey{ newActor, newArmor }] = st;
+                mgr._states[ArmorKey{ newActor, newArmor }] = std::move(st);
             }
         }
-        logs::info("Loaded {} armor tear states from cosave.", mgr._states.size());
+        logs::info("Loaded {} armor tear states (v{}) from cosave.", mgr._states.size(), version);
     }
 }
 

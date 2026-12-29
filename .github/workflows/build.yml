@@ -44,3 +44,4 @@ jobs:
           path: |
             plugin/build/release/SkyrimArmorTear.dll
             plugin/data/SKSE/Plugins/SkyrimArmorTear.ini
+            plugin/shaders/ArmorTearVolumeMask.hlsl

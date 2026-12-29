@@ -1,6 +1,7 @@
 #include "MaskRenderer.h"
 
 #include "Config.h"
+#include "VolumeMaskShader.h"
 
 namespace ArmorTear {
 
@@ -15,7 +16,7 @@ void MaskRenderer::TraverseAndApplyAlpha(RE::NiAVObject* node, std::uint8_t thre
     }
 
     if (auto* geom = node->AsGeometry()) {
-        // Avoid touching skin/body shapes (which use BSLightingShaderProperty with kFace / kSkinTint)
+        // Avoid touching skin/body shapes (BSLightingShaderProperty with kFace / kSkinTint)
         bool isSkin = false;
         if (auto* effect = geom->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kEffect].get()) {
             if (auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(effect)) {
@@ -53,11 +54,16 @@ void MaskRenderer::ApplyTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor, c
     const auto idx = std::min<std::size_t>(state.stage, 4);
     const auto threshold = cfg.stageThresholds[idx];
 
-    SKSE::GetTaskInterface()->AddTask([actorID = actor->GetFormID(), threshold]() {
+    SKSE::GetTaskInterface()->AddTask([actorID = actor->GetFormID(), threshold, state]() {
         auto* act = RE::TESForm::LookupByID<RE::Actor>(actorID);
         if (!act) {
             return;
         }
+        // Phase 3: Upload 3D local tear volumes to D3D11 constant buffer (b11) for CS shader
+        if (act->IsPlayerRef()) {
+            VolumeMaskShader::GetSingleton().UploadAndBind(state);
+        }
+        // Phase 1 fallback: Modulate NiAlphaProperty cutout threshold on armor geometry
         if (auto* root = act->Get3D(false)) {
             TraverseAndApplyAlpha(root, threshold, false);
         }
@@ -73,6 +79,9 @@ void MaskRenderer::ResetTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor) {
         auto* act = RE::TESForm::LookupByID<RE::Actor>(actorID);
         if (!act) {
             return;
+        }
+        if (act->IsPlayerRef()) {
+            VolumeMaskShader::GetSingleton().ClearBinding();
         }
         if (auto* root = act->Get3D(false)) {
             TraverseAndApplyAlpha(root, 128, true);

@@ -22,6 +22,7 @@ add_commonlibsse_plugin(
         src/main.cpp
         src/Config.cpp
         src/DamageState.cpp
+        src/VolumeMaskShader.cpp
         src/MaskRenderer.cpp
         src/HitTracker.cpp
 )
@@ -44,4 +45,5 @@ target_link_libraries(
     PRIVATE
         nlohmann_json::nlohmann_json
         spdlog::spdlog
+        d3d11
 )

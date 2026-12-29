@@ -133,6 +133,21 @@ class PatcherTests(unittest.TestCase):
 
         self.assertTrue(callable(gui.launch_gui))
 
+    def test_phase2_nif_patcher_plan_and_offset(self) -> None:
+        from armor_tear_patcher.nif_patcher import _apply_negative_normal_offset, patch_nif_file
+
+        shifted = _apply_negative_normal_offset([(1.0, 2.0, 3.0)], [(0.0, 0.0, 2.0)], -0.5)
+        self.assertAlmostEqual(shifted[0][0], 1.0)
+        self.assertAlmostEqual(shifted[0][1], 2.0)
+        self.assertAlmostEqual(shifted[0][2], 2.5)
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "armor.nif"
+            src.write_bytes(_build_minimal_sse_nif(["NiNode", "BSTriShape", "BSLightingShaderProperty"]))
+            res = patch_nif_file(src, Path(td) / "out" / "armor.nif", dry_run=True)
+            self.assertEqual(res.error, "")
+            self.assertIn(res.backend, {"pynifly", "plan_only"})
+
 
 if __name__ == "__main__":
     unittest.main()

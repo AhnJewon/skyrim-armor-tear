@@ -2,6 +2,8 @@
 
 namespace ArmorTear {
 
+static constexpr std::size_t kMaxTearVolumes = 8;
+
 struct ArmorKey {
     RE::FormID actorFormID;
     RE::FormID armorFormID;
@@ -15,22 +17,33 @@ struct ArmorKeyHash {
     }
 };
 
+struct TearVolume {
+    float localX = 0.0f;
+    float localY = 0.0f;
+    float localZ = 80.0f;  // Approximate chest height in Skyrim units
+    float radius = 6.5f;
+    float jaggedness = 0.65f;
+    float seed = 1.0f;
+};
+
 struct TearState {
     float durability = 100.0f;
     float maxDurability = 100.0f;
     std::uint8_t stage = 0;  // 0 (intact) .. 4 (heavily torn)
     std::uint32_t hitCount = 0;
+    std::vector<TearVolume> volumes;
 };
 
 class DamageStateManager {
 public:
     static constexpr std::uint32_t kSerializationUniqueID = 'ATRS';
     static constexpr std::uint32_t kRecordTypeStates = 'STAT';
-    static constexpr std::uint32_t kRecordVersion = 1;
+    static constexpr std::uint32_t kRecordVersionV1 = 1;
+    static constexpr std::uint32_t kRecordVersion = 2;
 
     static DamageStateManager& GetSingleton();
 
-    TearState ApplyDamage(RE::FormID actorID, RE::FormID armorID, float damageAmount);
+    TearState ApplyDamage(RE::FormID actorID, RE::FormID armorID, float damageAmount, const TearVolume& hitVolume);
     void Repair(RE::FormID actorID, RE::FormID armorID);
     void RepairAllForActor(RE::FormID actorID);
     std::optional<TearState> GetState(RE::FormID actorID, RE::FormID armorID) const;

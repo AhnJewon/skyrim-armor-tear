@@ -6,6 +6,8 @@ struct Settings {
     bool enabled = true;
     bool playerOnly = false;
     bool manifestOnly = false;
+    bool enableVolumeShader = true;
+    bool repairOnUnequip = false;
 
     float baseDurability = 100.0f;
     float slashMultiplier = 1.35f;
@@ -14,7 +16,13 @@ struct Settings {
     float powerAttackMultiplier = 1.50f;
     float minHitDamage = 2.0f;
 
-    // Progressive alpha threshold values per tear stage (0..4)
+    // Phase 3: 3D local volume masking parameters (Skyrim units)
+    float baseTearRadius = 6.5f;
+    float maxTearRadius = 18.0f;
+    float edgeDarkenWidth = 2.2f;
+    float edgeDarkenStrength = 0.45f;
+
+    // Phase 1 fallback: Progressive alpha threshold values per tear stage (0..4)
     std::uint8_t stageThresholds[5] = { 128, 152, 180, 208, 236 };
 };
 

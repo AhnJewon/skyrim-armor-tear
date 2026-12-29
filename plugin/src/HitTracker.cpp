@@ -4,7 +4,45 @@
 #include "DamageState.h"
 #include "MaskRenderer.h"
 
+#include <cmath>
+
 namespace ArmorTear {
+
+namespace {
+
+TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, float tearDmg) {
+    const auto& cfg = Config::GetSingleton().GetSettings();
+    TearVolume vol{};
+
+    // Estimate local hit direction from aggressor to target in target's actor-local frame
+    float localAngle = 0.0f;
+    if (event->cause) {
+        const auto tPos = target->GetPosition();
+        const auto cPos = event->cause->GetPosition();
+        const float dx = cPos.x - tPos.x;
+        const float dy = cPos.y - tPos.y;
+        const float worldAngle = std::atan2(dx, dy);
+        localAngle = worldAngle - target->GetAngleZ();
+    }
+
+    // Map torso surface cylinder (~14 units radius, Z=65..105 for waist-to-chest)
+    const float torsoRadius = 14.0f;
+    vol.localX = std::sin(localAngle) * torsoRadius;
+    vol.localY = std::cos(localAngle) * torsoRadius;
+
+    // Deterministic height variation seeded by hit source + target form
+    const std::uint32_t hash = (event->source * 2654435761u) ^ target->GetFormID();
+    const float normZ = static_cast<float>(hash % 100u) / 100.0f;
+    vol.localZ = 68.0f + normZ * 34.0f;
+    vol.seed = static_cast<float>(hash % 1000u) * 0.13f;
+
+    const float dmgScale = std::clamp(tearDmg / 15.0f, 0.7f, 1.8f);
+    vol.radius = std::clamp(cfg.baseTearRadius * dmgScale, 3.5f, cfg.maxTearRadius);
+    vol.jaggedness = event->flags.any(RE::TESHitEvent::Flag::kPowerAttack) ? 0.85f : 0.60f;
+    return vol;
+}
+
+}  // namespace
 
 HitTracker& HitTracker::GetSingleton() {
     static HitTracker instance;
@@ -72,7 +110,6 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
         return RE::BSEventNotifyControl::kContinue;
     }
 
-    // Slot 32 (kBody) equipped armor
     auto* bodyArmor = targetActor->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
     if (!bodyArmor) {
         return RE::BSEventNotifyControl::kContinue;
@@ -87,14 +124,14 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
     }
 
     const float tearDmg = ComputeTearDamage(event);
-    const auto prev = DamageStateManager::GetSingleton().GetState(targetActor->GetFormID(), bodyArmor->GetFormID());
-    const auto next = DamageStateManager::GetSingleton().ApplyDamage(targetActor->GetFormID(), bodyArmor->GetFormID(), tearDmg);
+    const TearVolume hitVol = ComputeHitVolume(event, targetActor, tearDmg);
+    const auto next = DamageStateManager::GetSingleton().ApplyDamage(
+        targetActor->GetFormID(), bodyArmor->GetFormID(), tearDmg, hitVol);
 
-    if (!prev.has_value() || prev->stage != next.stage) {
-        logs::debug("Actor {:08X} Armor {:08X} reached tear stage {} (durability {:.1f}/{:.1f})",
-                    targetActor->GetFormID(), bodyArmor->GetFormID(), next.stage, next.durability, next.maxDurability);
-        MaskRenderer::GetSingleton().ApplyTearVisual(targetActor, bodyArmor, next);
-    }
+    logs::debug("Actor {:08X} Armor {:08X} stage {} (durability {:.1f}/{:.1f}, volumes {})",
+                targetActor->GetFormID(), bodyArmor->GetFormID(), next.stage,
+                next.durability, next.maxDurability, next.volumes.size());
+    MaskRenderer::GetSingleton().ApplyTearVisual(targetActor, bodyArmor, next);
 
     return RE::BSEventNotifyControl::kContinue;
 }
@@ -113,13 +150,15 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
     }
 
     if (event->equipped) {
-        // Re-apply persisted tear stage when re-equipping damaged armor
         if (const auto st = DamageStateManager::GetSingleton().GetState(actor->GetFormID(), armor->GetFormID())) {
-            if (st->stage > 0) {
+            if (st->stage > 0 || !st->volumes.empty()) {
                 MaskRenderer::GetSingleton().ApplyTearVisual(actor, armor, *st);
             }
         }
     } else {
+        if (Config::GetSingleton().GetSettings().repairOnUnequip) {
+            DamageStateManager::GetSingleton().Repair(actor->GetFormID(), armor->GetFormID());
+        }
         MaskRenderer::GetSingleton().ResetTearVisual(actor, armor);
     }
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from .backup import BackupManager
+from .nif_patcher import is_pynifly_available, patch_nif_file
 from .osp_patcher import patch_osp_disable_zaps
 from .scanner import (
     build_manifest,
@@ -112,10 +113,13 @@ class ArmorTearGUI:
         self.btn_dry = ttk.Button(btn_frame, text="2. 패치 미리보기 (Dry-Run)", command=lambda: self._on_patch(dry_run=True), width=24)
         self.btn_dry.pack(side=tk.LEFT, padx=(0, 6))
 
-        self.btn_apply = ttk.Button(btn_frame, text="3. 패치 적용 (자동 백업)", command=lambda: self._on_patch(dry_run=False), width=22)
+        self.btn_apply = ttk.Button(btn_frame, text="3. OSP 패치 적용 (백업)", command=lambda: self._on_patch(dry_run=False), width=21)
         self.btn_apply.pack(side=tk.LEFT, padx=(0, 6))
 
-        self.btn_rollback = ttk.Button(btn_frame, text="선택 스냅샷 원복", command=self._on_rollback, width=18)
+        self.btn_nif = ttk.Button(btn_frame, text="4. NIF 알파 패치", command=self._on_patch_nif, width=16)
+        self.btn_nif.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_rollback = ttk.Button(btn_frame, text="선택 스냅샷 원복", command=self._on_rollback, width=16)
         self.btn_rollback.pack(side=tk.RIGHT)
 
         self.progress = ttk.Progressbar(btn_frame, mode="indeterminate", length=120)
@@ -216,7 +220,7 @@ class ArmorTearGUI:
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         state = tk.DISABLED if busy else tk.NORMAL
-        for btn in (self.btn_scan, self.btn_dry, self.btn_apply, self.btn_rollback):
+        for btn in (self.btn_scan, self.btn_dry, self.btn_apply, self.btn_nif, self.btn_rollback):
             btn.configure(state=state)
         if busy:
             self.progress.start(12)
@@ -361,6 +365,57 @@ class ArmorTearGUI:
             )
             if not dry_run:
                 self._log(f"출력 경로: {out_dir}")
+
+        self._run_async(work)
+
+    def _on_patch_nif(self) -> None:
+        out_str = self.var_output_dir.get().strip()
+        if not out_str:
+            messagebox.showwarning("경로 필요", "패치 출력 폴더를 지정해 주세요.")
+            return
+
+        has_pynifly = is_pynifly_available()
+        if not has_pynifly:
+            messagebox.showinfo(
+                "PyNifly 미설치 (계획 모드)",
+                "현재 Python 환경에 PyNifly가 없어 바이너리 .nif 직접 수정 대신\n"
+                "NiAlphaProperty 주입 대상 .nif 목록을 점검(plan_only)합니다.\n\n"
+                "실제 .nif 패치를 실행하려면 PyNifly 설치 후 다시 눌러주세요.",
+            )
+
+        def work() -> None:
+            dirs = self._resolve_target_dirs()
+            out_dir = Path(out_str)
+            session = None
+            if has_pynifly:
+                mgr = BackupManager(out_dir / ".armor_tear_backups")
+                session = mgr.begin_snapshot(label=f"NIF 알파 패치 ({len(dirs)} mods)", output_dir=out_dir)
+
+            total = 0
+            patched = 0
+            needs = 0
+            sheer = 0
+            self._log(f"=== Phase 2 NIF 알파 패치 시작 (backend={'pynifly' if has_pynifly else 'plan_only'}) ===")
+            for d in dirs:
+                for nif in d.rglob("*.nif"):
+                    rel = nif.relative_to(d)
+                    res = patch_nif_file(nif, out_dir / rel, dry_run=not has_pynifly, snapshot=session)
+                    total += 1
+                    if res.modified:
+                        patched += 1
+                        sheer += res.sheer_preserved
+                    elif res.backend == "plan_only" and res.notes and "Needs NiAlphaProperty" in res.notes[0]:
+                        needs += 1
+
+            if session is not None:
+                snap = session.commit()
+                if snap:
+                    self._log(f"[백업 완료] 스냅샷 ID: {snap.snapshot_id} (파일 {snap.file_count}개)")
+
+            if has_pynifly:
+                self._log(f"NIF 패치 완료: 총 {total}개 중 {patched}개 수정 (시스루 보존 {sheer}개)")
+            else:
+                self._log(f"NIF 점검 완료: 총 {total}개 중 NiAlphaProperty 주입 필요 {needs}개 (PyNifly 설치 시 자동 주입)")
 
         self._run_async(work)
 
