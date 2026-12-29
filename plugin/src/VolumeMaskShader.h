@@ -6,7 +6,9 @@
 
 #include "DamageState.h"
 
+#include <atomic>
 #include <d3d11.h>
+#include <thread>
 #include <wrl/client.h>
 
 namespace ArmorTear {
@@ -38,13 +40,14 @@ public:
 private:
     VolumeMaskShader() = default;
     void UploadCurrentFrame();
-    void ScheduleNextFrame();
+    void EnsureTickerStarted();
 
     std::mutex _mutex;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
     bool _initAttempted = false;
-    bool _syncRunning = false;
-    bool _hasActiveState = false;
+    bool _tickerStarted = false;
+    std::atomic<bool> _hasActiveState{ false };
+    std::atomic<bool> _taskPending{ false };
     TearState _activeState{};
 };
 

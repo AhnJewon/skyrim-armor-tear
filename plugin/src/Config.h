@@ -11,8 +11,8 @@ struct Settings {
     bool globalLock = false;
     bool showNotifications = true;
 
-    // DXScanCodes: 0x42 = F8 (Lock/Freeze), 0x43 = F9 (Instant Repair), 0 = disabled
-    std::uint32_t lockHotkey = 0x42;
+    // DXScanCodes: 0x40 = F6 (Lock/Freeze, avoids CS F8), 0x43 = F9 (Instant Repair), 0 = disabled
+    std::uint32_t lockHotkey = 0x40;
     std::uint32_t repairHotkey = 0x43;
 
     float baseDurability = 100.0f;

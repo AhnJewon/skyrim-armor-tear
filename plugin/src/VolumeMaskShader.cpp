@@ -3,6 +3,8 @@
 #include "Config.h"
 #include "RE/B/BSRenderManager.h"
 
+#include <chrono>
+
 namespace ArmorTear {
 
 VolumeMaskShader& VolumeMaskShader::GetSingleton() {
@@ -49,40 +51,48 @@ bool VolumeMaskShader::Initialize() {
     return true;
 }
 
+void VolumeMaskShader::EnsureTickerStarted() {
+    if (_tickerStarted) {
+        return;
+    }
+    _tickerStarted = true;
+
+    // Lightweight 60Hz timer thread that dispatches at most ONE main-thread task at a time.
+    // Never calls AddTask recursively from inside an AddTask callback (which freezes SKSE's same-frame drain loop).
+    std::thread([]() {
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            auto& self = VolumeMaskShader::GetSingleton();
+            if (!self._hasActiveState.load(std::memory_order_relaxed)) {
+                continue;
+            }
+            if (self._taskPending.exchange(true, std::memory_order_acq_rel)) {
+                continue;
+            }
+            if (auto* taskIntfc = SKSE::GetTaskInterface()) {
+                taskIntfc->AddTask([]() {
+                    auto& s = VolumeMaskShader::GetSingleton();
+                    s.UploadCurrentFrame();
+                    s._taskPending.store(false, std::memory_order_release);
+                });
+            } else {
+                self._taskPending.store(false, std::memory_order_release);
+            }
+        }
+    }).detach();
+}
+
 void VolumeMaskShader::SetActiveState(const TearState& state) {
-    bool shouldStartLoop = false;
     {
         std::scoped_lock lock(_mutex);
         _activeState = state;
-        _hasActiveState = !state.volumes.empty();
-        if (_hasActiveState && !_syncRunning) {
-            _syncRunning = true;
-            shouldStartLoop = true;
+        const bool active = !state.volumes.empty();
+        _hasActiveState.store(active, std::memory_order_release);
+        if (active) {
+            EnsureTickerStarted();
         }
     }
-
     UploadCurrentFrame();
-    if (shouldStartLoop) {
-        ScheduleNextFrame();
-    }
-}
-
-void VolumeMaskShader::ScheduleNextFrame() {
-    SKSE::GetTaskInterface()->AddTask([]() {
-        auto& self = VolumeMaskShader::GetSingleton();
-        bool keepRunning = false;
-        {
-            std::scoped_lock lock(self._mutex);
-            keepRunning = self._hasActiveState;
-            if (!keepRunning) {
-                self._syncRunning = false;
-            }
-        }
-        if (keepRunning) {
-            self.UploadCurrentFrame();
-            self.ScheduleNextFrame();
-        }
-    });
 }
 
 void VolumeMaskShader::UploadCurrentFrame() {
@@ -106,7 +116,7 @@ void VolumeMaskShader::UploadCurrentFrame() {
     }
 
     ArmorTearVolumeCBData cb{};
-    if (_hasActiveState) {
+    if (_hasActiveState.load(std::memory_order_relaxed)) {
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             const auto pos = player->GetPosition();
             cb.actorWorldPosYaw[0] = pos.x;
@@ -145,7 +155,7 @@ void VolumeMaskShader::UploadCurrentFrame() {
 void VolumeMaskShader::ClearBinding() {
     {
         std::scoped_lock lock(_mutex);
-        _hasActiveState = false;
+        _hasActiveState.store(false, std::memory_order_release);
         _activeState = {};
     }
     UploadCurrentFrame();
