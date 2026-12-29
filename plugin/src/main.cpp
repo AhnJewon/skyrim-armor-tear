@@ -25,7 +25,12 @@ public:
             FILE_ATTRIBUTE_NORMAL,
             nullptr);
         if (_handle == INVALID_HANDLE_VALUE) {
-            OutputDebugStringA(("[SkyrimArmorTear] CreateFileW failed err=" + std::to_string(GetLastError()) + "\n").c_str());
+            const DWORD err = GetLastError();
+            OutputDebugStringA(("[SkyrimArmorTear] CreateFileW failed err=" + std::to_string(err) + "\n").c_str());
+            // Fallback to local plugin folder if Documents/SKSE is blocked
+            const auto fb = std::filesystem::path(L"Data\\SKSE\\Plugins\\SkyrimArmorTear.log");
+            _handle = CreateFileW(fb.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         }
     }
 

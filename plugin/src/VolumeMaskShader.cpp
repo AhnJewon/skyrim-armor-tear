@@ -14,13 +14,28 @@ VolumeMaskShader& VolumeMaskShader::GetSingleton() {
     return instance;
 }
 
-void VolumeMaskShader::HookedSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags) {
-    // Chain original (includes Community Shaders' SetupGeometry hook) first
-    _origSetupGeometry(self, pass, flags);
-
+void VolumeMaskShader::HookedLightingSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags) {
+    _origLightingSetup(self, pass, flags);
     if (pass && Config::GetSingleton().GetSettings().enableVolumeShader) {
-        GetSingleton().OnSetupGeometry(pass);
+        GetSingleton().OnLightingSetupGeometry(pass);
     }
+}
+
+void VolumeMaskShader::HookedLightingRestoreGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t renderFlags) {
+    GetSingleton().OnLightingRestoreGeometry();
+    _origLightingRestore(self, pass, renderFlags);
+}
+
+void VolumeMaskShader::HookedUtilitySetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags) {
+    _origUtilitySetup(self, pass, flags);
+    if (pass && Config::GetSingleton().GetSettings().enableVolumeShader) {
+        GetSingleton().OnUtilitySetupGeometry(pass);
+    }
+}
+
+void VolumeMaskShader::HookedUtilityRestoreGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t renderFlags) {
+    GetSingleton().OnUtilityRestoreGeometry();
+    _origUtilityRestore(self, pass, renderFlags);
 }
 
 bool VolumeMaskShader::InstallRenderHook() {
@@ -29,10 +44,16 @@ bool VolumeMaskShader::InstallRenderHook() {
         return true;
     }
 
-    REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_BSLightingShader[0] };
-    _origSetupGeometry = vtbl.write_vfunc(0x06, HookedSetupGeometry);
+    REL::Relocation<std::uintptr_t> lightingVtbl{ RE::VTABLE_BSLightingShader[0] };
+    _origLightingSetup = lightingVtbl.write_vfunc(0x06, HookedLightingSetupGeometry);
+    _origLightingRestore = lightingVtbl.write_vfunc(0x07, HookedLightingRestoreGeometry);
+
+    REL::Relocation<std::uintptr_t> utilityVtbl{ RE::VTABLE_BSUtilityShader[0] };
+    _origUtilitySetup = utilityVtbl.write_vfunc(0x06, HookedUtilitySetupGeometry);
+    _origUtilityRestore = utilityVtbl.write_vfunc(0x07, HookedUtilityRestoreGeometry);
+
     _hookInstalled = true;
-    logs::info("Installed BSLightingShader::SetupGeometry vfunc hook (slot 0x06 -> CB b{}, game tid={}).",
+    logs::info("Installed BSLightingShader & BSUtilityShader Setup/RestoreGeometry hooks (CB b{}, game tid={}).",
                kConstantBufferSlot, GetCurrentThreadId());
     return true;
 }
@@ -43,8 +64,6 @@ void VolumeMaskShader::EnsureTickerStarted() {
     }
     _tickerStarted = true;
 
-    // CPU-only 60Hz ticker: dispatches a game-thread task that ONLY copies player pos/yaw into _stagedCB.
-    // ZERO D3D11 calls happen on the game thread or this timer thread.
     std::thread([]() {
         while (true) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -131,48 +150,53 @@ void VolumeMaskShader::ClearBinding() {
     _cbDirty.store(true, std::memory_order_release);
 }
 
-bool VolumeMaskShader::EnsureBuffersCreated() {
-    if (_activeBuffer && _emptyBuffer) {
+bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
+    if (_activeBuffer && _emptyBuffer && _noDepthWriteDSS) {
         return true;
     }
-
-    auto* renderer = RE::BSRenderManager::GetSingleton();
-    auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
     if (!device) {
         return false;
     }
 
-    D3D11_BUFFER_DESC dynDesc{};
-    dynDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
-    dynDesc.Usage = D3D11_USAGE_DYNAMIC;
-    dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-    const HRESULT hr1 = device->CreateBuffer(&dynDesc, nullptr, _activeBuffer.GetAddressOf());
-
-    ArmorTearVolumeCBData zeroData{};
-    D3D11_BUFFER_DESC immDesc{};
-    immDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
-    immDesc.Usage = D3D11_USAGE_IMMUTABLE;
-    immDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    D3D11_SUBRESOURCE_DATA initData{};
-    initData.pSysMem = &zeroData;
-
-    const HRESULT hr2 = device->CreateBuffer(&immDesc, &initData, _emptyBuffer.GetAddressOf());
-
-    if (FAILED(hr1) || FAILED(hr2)) {
-        if (!_loggedBufferInit) {
-            _loggedBufferInit = true;
-            logs::error("CreateBuffer failed (active=0x{:08X}, empty=0x{:08X}).",
-                        static_cast<std::uint32_t>(hr1), static_cast<std::uint32_t>(hr2));
+    if (!_activeBuffer) {
+        D3D11_BUFFER_DESC dynDesc{};
+        dynDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
+        dynDesc.Usage = D3D11_USAGE_DYNAMIC;
+        dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device->CreateBuffer(&dynDesc, nullptr, _activeBuffer.GetAddressOf()))) {
+            return false;
         }
-        return false;
+    }
+
+    if (!_emptyBuffer) {
+        ArmorTearVolumeCBData zeroData{};
+        D3D11_BUFFER_DESC immDesc{};
+        immDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
+        immDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        immDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_SUBRESOURCE_DATA initData{};
+        initData.pSysMem = &zeroData;
+        if (FAILED(device->CreateBuffer(&immDesc, &initData, _emptyBuffer.GetAddressOf()))) {
+            return false;
+        }
+    }
+
+    if (!_noDepthWriteDSS) {
+        // Suppress depth writes (and reject fragments) during depth prepass for torn player armor
+        D3D11_DEPTH_STENCIL_DESC dss{};
+        dss.DepthEnable = TRUE;
+        dss.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        dss.DepthFunc = D3D11_COMPARISON_NEVER;
+        dss.StencilEnable = FALSE;
+        if (FAILED(device->CreateDepthStencilState(&dss, _noDepthWriteDSS.GetAddressOf()))) {
+            return false;
+        }
     }
 
     if (!_loggedBufferInit) {
         _loggedBufferInit = true;
-        logs::info("Created active + empty ArmorTearVolumeCB buffers on render thread (tid={}, slot b{}, {} bytes).",
-                   GetCurrentThreadId(), kConstantBufferSlot, sizeof(ArmorTearVolumeCBData));
+        logs::info("Created CB13 buffers + depth-prepass skip DSS on render thread (tid={}).", GetCurrentThreadId());
     }
     return true;
 }
@@ -213,15 +237,51 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
     return true;
 }
 
-void VolumeMaskShader::OnSetupGeometry(RE::BSRenderPass* pass) {
-    if (!_loggedFirstHookCall) {
-        _loggedFirstHookCall = true;
-        logs::info("HookedSetupGeometry first call on render thread (tid={}).", GetCurrentThreadId());
+void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
+    if (!_hasActiveState.load(std::memory_order_relaxed) || !pass || !IsPlayerArmorGeometry(pass->geometry)) {
+        return;
     }
 
     auto* renderer = RE::BSRenderManager::GetSingleton();
+    auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
     auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr;
-    if (!ctx || !EnsureBuffersCreated()) {
+    if (!device || !ctx || !EnsureRenderResources(device)) {
+        return;
+    }
+
+    // Suppress depth prepass for torn player armor so skin and background behind discarded pixels pass Z-test
+    ctx->OMGetDepthStencilState(_savedUtilDSS.ReleaseAndGetAddressOf(), &_savedUtilStencilRef);
+    ctx->OMSetDepthStencilState(_noDepthWriteDSS.Get(), _savedUtilStencilRef);
+    _utilDepthOverridden = true;
+
+    if (!_loggedFirstDepthSkip) {
+        _loggedFirstDepthSkip = true;
+        logs::info("Suppressed depth prepass for torn player armor draw (tid={}).", GetCurrentThreadId());
+    }
+}
+
+void VolumeMaskShader::OnUtilityRestoreGeometry() {
+    if (!_utilDepthOverridden) {
+        return;
+    }
+    _utilDepthOverridden = false;
+    auto* renderer = RE::BSRenderManager::GetSingleton();
+    if (auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr) {
+        ctx->OMSetDepthStencilState(_savedUtilDSS.Get(), _savedUtilStencilRef);
+    }
+    _savedUtilDSS.Reset();
+}
+
+void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
+    if (!_loggedFirstHookCall) {
+        _loggedFirstHookCall = true;
+        logs::info("HookedLightingSetupGeometry first call on render thread (tid={}).", GetCurrentThreadId());
+    }
+
+    auto* renderer = RE::BSRenderManager::GetSingleton();
+    auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
+    auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr;
+    if (!device || !ctx || !EnsureRenderResources(device)) {
         return;
     }
 
@@ -248,14 +308,49 @@ void VolumeMaskShader::OnSetupGeometry(RE::BSRenderPass* pass) {
     }
 
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
-    if (useActive && !_loggedFirstArmorBind) {
-        _loggedFirstArmorBind = true;
-        const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
-        logs::info("First player armor draw bound to active CB13: '{}' (tid={}).", geomName, GetCurrentThreadId());
+    if (useActive) {
+        // Clone current DSS (preserving CS stencil masks) with LESS_EQUAL + DepthWriteMask=ALL
+        // so intact armor writes depth + G-Buffer while discarded tear pixels leave skin/background intact!
+        ctx->OMGetDepthStencilState(_savedLightDSS.ReleaseAndGetAddressOf(), &_savedLightStencilRef);
+        if (!_armorLightingDSS) {
+            D3D11_DEPTH_STENCIL_DESC desc{};
+            if (_savedLightDSS) {
+                _savedLightDSS->GetDesc(&desc);
+            } else {
+                desc.DepthEnable = TRUE;
+                desc.StencilEnable = FALSE;
+            }
+            desc.DepthEnable = TRUE;
+            desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+            desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+            device->CreateDepthStencilState(&desc, _armorLightingDSS.GetAddressOf());
+        }
+        if (_armorLightingDSS) {
+            ctx->OMSetDepthStencilState(_armorLightingDSS.Get(), _savedLightStencilRef);
+            _lightDepthOverridden = true;
+        }
+
+        if (!_loggedFirstArmorBind) {
+            _loggedFirstArmorBind = true;
+            const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
+            logs::info("First player armor draw bound to active CB13 + LESS_EQUAL depth: '{}' (tid={}).", geomName, GetCurrentThreadId());
+        }
     }
 
     ID3D11Buffer* buf = useActive ? _activeBuffer.Get() : _emptyBuffer.Get();
     ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &buf);
+}
+
+void VolumeMaskShader::OnLightingRestoreGeometry() {
+    if (!_lightDepthOverridden) {
+        return;
+    }
+    _lightDepthOverridden = false;
+    auto* renderer = RE::BSRenderManager::GetSingleton();
+    if (auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr) {
+        ctx->OMSetDepthStencilState(_savedLightDSS.Get(), _savedLightStencilRef);
+    }
+    _savedLightDSS.Reset();
 }
 
 }  // namespace ArmorTear
