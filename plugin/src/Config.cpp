@@ -1,0 +1,86 @@
+#include "Config.h"
+
+#include <SimpleIni.h>
+#include <nlohmann/json.hpp>
+
+namespace ArmorTear {
+
+namespace {
+std::string ToLowerAscii(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return out;
+}
+}  // namespace
+
+Config& Config::GetSingleton() {
+    static Config instance;
+    return instance;
+}
+
+void Config::Load() {
+    const auto baseDir = std::filesystem::path("Data/SKSE/Plugins");
+    LoadIni(baseDir / "SkyrimArmorTear.ini");
+    LoadManifest(baseDir / "SkyrimArmorTear" / "armor_tear_manifest.json");
+}
+
+void Config::LoadIni(const std::filesystem::path& iniPath) {
+    CSimpleIniA ini;
+    ini.SetUnicode();
+    if (ini.LoadFile(iniPath.string().c_str()) < 0) {
+        logs::info("INI not found at {}; using default settings.", iniPath.string());
+        return;
+    }
+
+    _settings.enabled = ini.GetBoolValue("General", "bEnabled", _settings.enabled);
+    _settings.playerOnly = ini.GetBoolValue("General", "bPlayerOnly", _settings.playerOnly);
+    _settings.manifestOnly = ini.GetBoolValue("General", "bManifestOnly", _settings.manifestOnly);
+
+    _settings.baseDurability = static_cast<float>(ini.GetDoubleValue("Durability", "fBaseDurability", _settings.baseDurability));
+    _settings.slashMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fSlashMultiplier", _settings.slashMultiplier));
+    _settings.bluntMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fBluntMultiplier", _settings.bluntMultiplier));
+    _settings.magicMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fMagicMultiplier", _settings.magicMultiplier));
+    _settings.powerAttackMultiplier = static_cast<float>(ini.GetDoubleValue("Durability", "fPowerAttackMultiplier", _settings.powerAttackMultiplier));
+    _settings.minHitDamage = static_cast<float>(ini.GetDoubleValue("Durability", "fMinHitDamage", _settings.minHitDamage));
+
+    for (std::size_t i = 0; i < 5; ++i) {
+        const auto key = "iStage" + std::to_string(i) + "AlphaThreshold";
+        const auto val = ini.GetLongValue("Visual", key.c_str(), _settings.stageThresholds[i]);
+        _settings.stageThresholds[i] = static_cast<std::uint8_t>(std::clamp<long>(val, 0, 255));
+    }
+
+    logs::info("Loaded INI settings from {}", iniPath.string());
+}
+
+void Config::LoadManifest(const std::filesystem::path& manifestPath) {
+    _manifestPlugins.clear();
+    if (!std::filesystem::exists(manifestPath)) {
+        logs::info("Manifest not found at {} (optional).", manifestPath.string());
+        return;
+    }
+
+    try {
+        std::ifstream ifs(manifestPath);
+        nlohmann::json j;
+        ifs >> j;
+        if (j.contains("plugins") && j["plugins"].is_object()) {
+            for (auto it = j["plugins"].begin(); it != j["plugins"].end(); ++it) {
+                _manifestPlugins.insert(ToLowerAscii(it.key()));
+            }
+        }
+        logs::info("Loaded {} manifest plugins from {}", _manifestPlugins.size(), manifestPath.string());
+    } catch (const std::exception& e) {
+        logs::warn("Failed to parse manifest {}: {}", manifestPath.string(), e.what());
+    }
+}
+
+bool Config::IsPluginInManifest(std::string_view pluginName) const {
+    if (_manifestPlugins.empty()) {
+        return true;
+    }
+    return _manifestPlugins.contains(ToLowerAscii(pluginName));
+}
+
+}  // namespace ArmorTear

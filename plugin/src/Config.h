@@ -1,0 +1,39 @@
+#pragma once
+
+namespace ArmorTear {
+
+struct Settings {
+    bool enabled = true;
+    bool playerOnly = false;
+    bool manifestOnly = false;
+
+    float baseDurability = 100.0f;
+    float slashMultiplier = 1.35f;
+    float bluntMultiplier = 0.75f;
+    float magicMultiplier = 1.15f;
+    float powerAttackMultiplier = 1.50f;
+    float minHitDamage = 2.0f;
+
+    // Progressive alpha threshold values per tear stage (0..4)
+    std::uint8_t stageThresholds[5] = { 128, 152, 180, 208, 236 };
+};
+
+class Config {
+public:
+    static Config& GetSingleton();
+
+    void Load();
+    [[nodiscard]] const Settings& GetSettings() const noexcept { return _settings; }
+    [[nodiscard]] bool IsPluginInManifest(std::string_view pluginName) const;
+    [[nodiscard]] std::size_t GetManifestCount() const noexcept { return _manifestPlugins.size(); }
+
+private:
+    Config() = default;
+    void LoadIni(const std::filesystem::path& iniPath);
+    void LoadManifest(const std::filesystem::path& manifestPath);
+
+    Settings _settings;
+    std::unordered_set<std::string> _manifestPlugins;
+};
+
+}  // namespace ArmorTear

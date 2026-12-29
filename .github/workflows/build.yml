@@ -1,0 +1,44 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-patcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run patcher unit tests
+        working-directory: patcher
+        run: |
+          $env:PYTHONPATH = "."
+          python -m unittest discover -s tests -v
+
+  build-plugin:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure & Build SKSE Plugin (CommonLibSSE-NG)
+        working-directory: plugin
+        shell: pwsh
+        run: |
+          cmake --preset release-msvc
+          cmake --build --preset release-msvc --config Release
+      - name: Upload SKSE DLL Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimArmorTear-SKSE-DLL
+          path: |
+            plugin/build/release/SkyrimArmorTear.dll
+            plugin/data/SKSE/Plugins/SkyrimArmorTear.ini

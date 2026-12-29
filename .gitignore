@@ -1,0 +1,28 @@
+# Build & IDE artifacts
+build/
+out/
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+*.pdb
+*.obj
+*.tlog
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Generated patcher outputs
+patcher_output/
+armor_tear_manifest.json
+scan_report.json
+
+# OS
+.DS_Store
+Thumbs.db

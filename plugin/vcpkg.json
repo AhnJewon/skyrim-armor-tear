@@ -1,0 +1,12 @@
+{
+  "name": "skyrim-armor-tear",
+  "version-string": "0.1.0",
+  "description": "Dynamic armor tear SKSE plugin (SE/AE/VR) using CommonLibSSE-NG",
+  "license": "MIT",
+  "dependencies": [
+    "commonlibsse-ng",
+    "nlohmann-json",
+    "simpleini",
+    "spdlog"
+  ]
+}
