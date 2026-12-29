@@ -1,0 +1,195 @@
+{
+  "modName": "SkyrimArmorTear",
+  "displayName": "Skyrim Armor Tear",
+  "minMcmVersion": 2,
+  "pluginRequirements": [
+    "SkyrimArmorTear.esp"
+  ],
+  "content": [
+    {
+      "text": "일반 설정 (General)",
+      "type": "header"
+    },
+    {
+      "id": "bEnabled:General",
+      "text": "모드 활성화",
+      "type": "switcher",
+      "help": "동적 의상 파손 모드를 켜거나 끕니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bPlayerOnly:General",
+      "text": "플레이어만 적용",
+      "type": "switcher",
+      "help": "켜면 플레이어 의상만 파손을 추적합니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bLockAllTears:General",
+      "text": "현재 찢김 상태 전체 고정 (Lock)",
+      "type": "switcher",
+      "help": "켜면 모든 의상이 현재 찢김 단계에서 더 이상 파손되지 않습니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bRepairOnUnequip:General",
+      "text": "의상 해제 시 자동 수리",
+      "type": "switcher",
+      "help": "켜면 의상을 벗었다 다시 입을 때 파손 상태가 초기화됩니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bShowNotifications:General",
+      "text": "잠금/수리 알림 표시",
+      "type": "switcher",
+      "help": "단축키로 잠금 또는 수리 시 화면 좌측 상단 알림을 표시합니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "text": "단축키 (Hotkeys)",
+      "type": "header"
+    },
+    {
+      "id": "iLockHotkey:Hotkeys",
+      "text": "현재 찢김 상태 고정/해제 키",
+      "type": "keymap",
+      "help": "기본값: F8. 마음에 드는 노출/파손 단계를 고정합니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "id": "iRepairHotkey:Hotkeys",
+      "text": "즉시 수리 키",
+      "type": "keymap",
+      "help": "기본값: F9. 현재 입은 의상을 즉시 원복합니다.",
+      "valueOptions": {
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "text": "내구도 및 배율 (Durability)",
+      "type": "header"
+    },
+    {
+      "id": "fBaseDurability:Durability",
+      "text": "기본 의상 내구도",
+      "type": "slider",
+      "help": "낮을수록 더 빨리 찢어집니다.",
+      "valueOptions": {
+        "min": 20,
+        "max": 300,
+        "step": 10,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fSlashMultiplier:Durability",
+      "text": "참격(검/도끼) 파손 배율",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "formatString": "{2}x",
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fBluntMultiplier:Durability",
+      "text": "타격(철퇴) 파손 배율",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "formatString": "{2}x",
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fPowerAttackMultiplier:Durability",
+      "text": "강공격 파손 배율",
+      "type": "slider",
+      "valueOptions": {
+        "min": 1.0,
+        "max": 3.0,
+        "step": 0.1,
+        "formatString": "{1}x",
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "text": "3D 찢김 부위 & 볼륨 (Volume Shader)",
+      "type": "header"
+    },
+    {
+      "id": "fMinTearHeightZ:VolumeShader",
+      "text": "최저 찢김 높이 Z (하체/골반)",
+      "type": "slider",
+      "help": "48 근처가 골반/하체, 70 이상이 허리/상체입니다.",
+      "valueOptions": {
+        "min": 35,
+        "max": 95,
+        "step": 1,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fMaxTearHeightZ:VolumeShader",
+      "text": "최고 찢김 높이 Z (가슴/어깨)",
+      "type": "slider",
+      "help": "95~106 근처가 가슴/어깨 높이입니다.",
+      "valueOptions": {
+        "min": 70,
+        "max": 120,
+        "step": 1,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fBaseTearRadius:VolumeShader",
+      "text": "기본 찢김 반경",
+      "type": "slider",
+      "valueOptions": {
+        "min": 2.0,
+        "max": 15.0,
+        "step": 0.5,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fMaxTearRadius:VolumeShader",
+      "text": "최대 찢김 반경",
+      "type": "slider",
+      "help": "클수록 누적 피격 시 넓은 부위가 노출됩니다.",
+      "valueOptions": {
+        "min": 8.0,
+        "max": 35.0,
+        "step": 1.0,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "fEdgeDarkenStrength:VolumeShader",
+      "text": "찢김 경계 음영 강도",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.0,
+        "max": 0.9,
+        "step": 0.05,
+        "sourceType": "ModSettingFloat"
+      }
+    }
+  ]
+}

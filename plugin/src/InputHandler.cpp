@@ -19,6 +19,21 @@ void InputHandler::Register() {
     } else {
         logs::warn("BSInputDeviceManager unavailable; hotkeys disabled.");
     }
+
+    if (auto* ui = RE::UI::GetSingleton()) {
+        ui->AddEventSink<RE::MenuOpenCloseEvent>(this);
+        logs::info("Registered JournalMenu close hook for live MCM hot-reload.");
+    }
+}
+
+RE::BSEventNotifyControl InputHandler::ProcessEvent(
+    const RE::MenuOpenCloseEvent* event,
+    RE::BSTEventSource<RE::MenuOpenCloseEvent>*) {
+    if (event && !event->opening && event->menuName == RE::JournalMenu::MENU_NAME) {
+        Config::GetSingleton().Load();
+        logs::debug("Hot-reloaded settings after JournalMenu/MCM close.");
+    }
+    return RE::BSEventNotifyControl::kContinue;
 }
 
 void InputHandler::HandleRepairHotkey() {

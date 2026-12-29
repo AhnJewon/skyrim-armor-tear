@@ -2,7 +2,9 @@
 
 namespace ArmorTear {
 
-class InputHandler : public RE::BSTEventSink<RE::InputEvent*> {
+class InputHandler :
+    public RE::BSTEventSink<RE::InputEvent*>,
+    public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
 public:
     static InputHandler& GetSingleton();
 
@@ -11,6 +13,10 @@ public:
     RE::BSEventNotifyControl ProcessEvent(
         RE::InputEvent* const* event,
         RE::BSTEventSource<RE::InputEvent*>* source) override;
+
+    RE::BSEventNotifyControl ProcessEvent(
+        const RE::MenuOpenCloseEvent* event,
+        RE::BSTEventSource<RE::MenuOpenCloseEvent>* source) override;
 
 private:
     InputHandler() = default;

@@ -23,6 +23,11 @@ Config& Config::GetSingleton() {
 void Config::Load() {
     const auto baseDir = std::filesystem::path("Data/SKSE/Plugins");
     LoadIni(baseDir / "SkyrimArmorTear.ini");
+    // Overlay MCM Helper user overrides (Data/MCM/Settings/SkyrimArmorTear.ini) if present
+    const auto mcmIni = std::filesystem::path("Data/MCM/Settings/SkyrimArmorTear.ini");
+    if (std::filesystem::exists(mcmIni)) {
+        LoadIni(mcmIni);
+    }
     LoadManifest(baseDir / "SkyrimArmorTear" / "armor_tear_manifest.json");
 }
 
