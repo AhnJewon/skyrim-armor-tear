@@ -193,7 +193,9 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                 if (!intfc->ReadRecordData(volCount)) {
                     break;
                 }
-                volCount = (std::min)<std::uint32_t>(volCount, static_cast<std::uint32_t>(kMaxTearVolumes));
+                if (volCount > static_cast<std::uint32_t>(kMaxTearVolumes)) {
+                    volCount = static_cast<std::uint32_t>(kMaxTearVolumes);
+                }
                 st.volumes.resize(volCount);
                 for (std::uint32_t v = 0; v < volCount; ++v) {
                     if (!intfc->ReadRecordData(st.volumes[v])) {
