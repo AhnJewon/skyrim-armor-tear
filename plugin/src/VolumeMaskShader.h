@@ -8,7 +8,7 @@
 
 #include <atomic>
 #include <d3d11.h>
-#include <thread>
+#include <dxgi.h>
 #include <wrl/client.h>
 
 namespace ArmorTear {
@@ -32,23 +32,37 @@ public:
 
     static VolumeMaskShader& GetSingleton();
 
-    bool Initialize();
+    // Installs the IDXGISwapChain::Present vtable hook so all D3D11 calls run strictly on the render thread.
+    bool InstallPresentHook();
+
+    // Game-thread only: stages CPU data (zero D3D11 calls here).
     void SetActiveState(const TearState& state);
     void ClearBinding();
-    [[nodiscard]] bool IsReady() const noexcept { return _buffer != nullptr; }
+
+    // Render-thread only (invoked from HookedPresent): uploads staged CB and binds slot b13.
+    void RenderThreadUpdate(IDXGISwapChain* swapChain);
 
 private:
     VolumeMaskShader() = default;
-    void UploadCurrentFrame();
+    void StageCPUDataFromGameThread();
     void EnsureTickerStarted();
 
-    std::mutex _mutex;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
-    bool _initAttempted = false;
+    using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+    static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
+    static inline PresentFn _origPresent = nullptr;
+
+    std::mutex _cpuMutex;
+    TearState _activeState{};
+    ArmorTearVolumeCBData _stagedCB{};
+    bool _hookInstalled = false;
     bool _tickerStarted = false;
     std::atomic<bool> _hasActiveState{ false };
     std::atomic<bool> _taskPending{ false };
-    TearState _activeState{};
+    std::atomic<bool> _cbDirty{ true };
+
+    // Render-thread owned D3D11 resources (never touched from game/worker threads)
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
+    bool _loggedRenderInit = false;
 };
 
 }  // namespace ArmorTear

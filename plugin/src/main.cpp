@@ -2,6 +2,7 @@
 #include "DamageState.h"
 #include "HitTracker.h"
 #include "InputHandler.h"
+#include "VolumeMaskShader.h"
 
 namespace {
 
@@ -23,6 +24,7 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
         ArmorTear::Config::GetSingleton().Load();
         ArmorTear::HitTracker::GetSingleton().Register();
         ArmorTear::InputHandler::GetSingleton().Register();
+        ArmorTear::VolumeMaskShader::GetSingleton().InstallPresentHook();
         logs::info("SkyrimArmorTear initialized (manifest plugins: {}).",
                    ArmorTear::Config::GetSingleton().GetManifestCount());
     }

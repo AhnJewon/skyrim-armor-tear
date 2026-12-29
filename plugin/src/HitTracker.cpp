@@ -130,9 +130,15 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
     const auto next = DamageStateManager::GetSingleton().ApplyDamage(
         targetActor->GetFormID(), bodyArmor->GetFormID(), tearDmg, hitVol);
 
-    logs::info("Hit Actor {:08X} Armor {:08X} -> stage {} (durability {:.1f}/{:.1f}, volumes {}, localZ {:.1f}, r {:.1f})",
+    float maxMergedRadius = 0.0f;
+    for (const auto& v : next.volumes) {
+        if (v.radius > maxMergedRadius) {
+            maxMergedRadius = v.radius;
+        }
+    }
+    logs::info("Hit Actor {:08X} Armor {:08X} -> stage {} (durability {:.1f}/{:.1f}, volumes {}, localZ {:.1f}, hitR {:.1f}, maxR {:.1f})",
                targetActor->GetFormID(), bodyArmor->GetFormID(), next.stage,
-               next.durability, next.maxDurability, next.volumes.size(), hitVol.localZ, hitVol.radius);
+               next.durability, next.maxDurability, next.volumes.size(), hitVol.localZ, hitVol.radius, maxMergedRadius);
     MaskRenderer::GetSingleton().ApplyTearVisual(targetActor, bodyArmor, next);
 
     return RE::BSEventNotifyControl::kContinue;
