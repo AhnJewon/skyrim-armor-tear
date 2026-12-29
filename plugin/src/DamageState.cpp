@@ -1,6 +1,7 @@
 #include "DamageState.h"
 
 #include "Config.h"
+#include "VolumeMaskShader.h"
 
 #include <cmath>
 
@@ -144,7 +145,7 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
             intfc->WriteRecordData(state.volumes[v]);
         }
     }
-    logs::info("Saved {} armor tear states (v3 with lock + 3D volumes) to cosave.", count);
+    logs::info("Saved {} armor tear states (v4 with lock + 3D pattern volumes) to cosave.", count);
 }
 
 void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
@@ -235,6 +236,7 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
 
 void DamageStateManager::OnRevert(SKSE::SerializationInterface*) {
     GetSingleton().Clear();
+    VolumeMaskShader::GetSingleton().ClearBinding();
 }
 
 }  // namespace ArmorTear

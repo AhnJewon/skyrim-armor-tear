@@ -2,6 +2,7 @@
 #include "DamageState.h"
 #include "HitTracker.h"
 #include "InputHandler.h"
+#include "MaskRenderer.h"
 #include "VolumeMaskShader.h"
 
 #include <ShlObj.h>
@@ -117,6 +118,32 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
         ArmorTear::VolumeMaskShader::GetSingleton().InstallRenderHook();
         logs::info("SkyrimArmorTear initialized (manifest plugins: {}).",
                    ArmorTear::Config::GetSingleton().GetManifestCount());
+    } else if (msg->type == SKSE::MessagingInterface::kPostLoadGame) {
+        if (auto* taskIntfc = SKSE::GetTaskInterface()) {
+            taskIntfc->AddTask([]() {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (!player) {
+                    ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
+                    return;
+                }
+                auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
+                if (bodyArmor) {
+                    if (auto st = ArmorTear::DamageStateManager::GetSingleton().GetState(
+                            player->GetFormID(), bodyArmor->GetFormID())) {
+                        if (!st->volumes.empty()) {
+                            ArmorTear::MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
+                            logs::info("Restored tear visual after load (armor {:08X}, stage {}, volumes {}, locked={}).",
+                                       bodyArmor->GetFormID(), st->stage, st->volumes.size(), st->locked);
+                            return;
+                        }
+                    }
+                }
+                ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
+                logs::info("Cleared tear visual after load (no active tear state on equipped body armor).");
+            });
+        }
+    } else if (msg->type == SKSE::MessagingInterface::kNewGame) {
+        ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
     }
 }
 
