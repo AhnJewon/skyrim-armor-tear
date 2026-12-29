@@ -47,6 +47,7 @@ target_link_libraries(
         nlohmann_json::nlohmann_json
         spdlog::spdlog
         d3d11
+        d3dcompiler
         shell32
         ole32
 )

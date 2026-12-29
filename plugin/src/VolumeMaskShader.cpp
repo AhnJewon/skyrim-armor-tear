@@ -4,14 +4,175 @@
 #include "RE/B/BSRenderManager.h"
 
 #include <chrono>
+#include <cmath>
+#include <d3dcompiler.h>
 #include <thread>
 #include <Windows.h>
 
 namespace ArmorTear {
 
+namespace {
+
+// Tiny SV_Position-only depth-prepass pixel shader.
+// Reconstructs true Skyrim world position from SV_Position + invWorldToClip,
+// then runs the exact same 3D volume tear discard (+0.20 unit margin to prevent cyan rim).
+constexpr const char* kDepthTearHLSL = R"(
+#define ARMOR_TEAR_MAX_VOLUMES 8
+
+cbuffer DepthTearCB : register(b12)
+{
+    row_major float4x4 g_InvWorldToClip;
+    float4 g_ViewportParams; // xy = topLeft, zw = 1/width, 1/height
+};
+
+cbuffer ArmorTearVolumeCB : register(b13)
+{
+    float4 g_ActorWorldPosYaw;
+    float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
+    float4 g_TearParams[ARMOR_TEAR_MAX_VOLUMES];
+    uint   g_TearVolumeCount;
+    float  g_EdgeDarkenWidth;
+    float  g_EdgeDarkenStrength;
+    float  g_TearStageNorm;
+};
+
+float ArmorTearHash31(float3 p)
+{
+    p = frac(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float ArmorTearNoise3D(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float n000 = ArmorTearHash31(i + float3(0, 0, 0));
+    float n100 = ArmorTearHash31(i + float3(1, 0, 0));
+    float n010 = ArmorTearHash31(i + float3(0, 1, 0));
+    float n110 = ArmorTearHash31(i + float3(1, 1, 0));
+    float n001 = ArmorTearHash31(i + float3(0, 0, 1));
+    float n101 = ArmorTearHash31(i + float3(1, 0, 1));
+    float n011 = ArmorTearHash31(i + float3(0, 1, 1));
+    float n111 = ArmorTearHash31(i + float3(1, 1, 1));
+
+    float nx00 = lerp(n000, n100, f.x);
+    float nx10 = lerp(n010, n110, f.x);
+    float nx01 = lerp(n001, n101, f.x);
+    float nx11 = lerp(n011, n111, f.x);
+    float nxy0 = lerp(nx00, nx10, f.y);
+    float nxy1 = lerp(nx01, nx11, f.y);
+    return lerp(nxy0, nxy1, f.z);
+}
+
+void main(float4 svPos : SV_Position)
+{
+    if (g_TearVolumeCount == 0)
+    {
+        return;
+    }
+
+    float2 uv = (svPos.xy - g_ViewportParams.xy) * g_ViewportParams.zw;
+    float4 ndc = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, svPos.z, 1.0);
+    float4 worldH = mul(g_InvWorldToClip, ndc);
+    if (abs(worldH.w) < 1e-6)
+    {
+        return;
+    }
+    float3 trueWorldPos = worldH.xyz / worldH.w;
+
+    float3 rel = trueWorldPos - g_ActorWorldPosYaw.xyz;
+    if (dot(rel, rel) > 22500.0)
+    {
+        return;
+    }
+
+    float s, c;
+    sincos(g_ActorWorldPosYaw.w, s, c);
+    float3 localPos = float3(
+        rel.x * c - rel.y * s,
+        rel.x * s + rel.y * c,
+        rel.z
+    );
+
+    [unroll]
+    for (uint i = 0; i < ARMOR_TEAR_MAX_VOLUMES; ++i)
+    {
+        if (i >= g_TearVolumeCount)
+        {
+            break;
+        }
+        float3 center = g_TearCenterRadius[i].xyz;
+        float  radius = g_TearCenterRadius[i].w + 0.20; // Tiny margin prevents cyan border
+        float  jagged = g_TearParams[i].x;
+        float  seed   = g_TearParams[i].z;
+
+        float dist = length(localPos - center);
+        float n1 = ArmorTearNoise3D(localPos * 0.45 + seed);
+        float n2 = ArmorTearNoise3D(localPos * 1.60 - seed * 0.7);
+        float noiseOffset = ((n1 * 0.65 + n2 * 0.35) - 0.5) * 2.0 * jagged * radius * 0.45;
+        if (dist + noiseOffset < radius)
+        {
+            discard;
+        }
+    }
+}
+)";
+
+}  // namespace
+
 VolumeMaskShader& VolumeMaskShader::GetSingleton() {
     static VolumeMaskShader instance;
     return instance;
+}
+
+bool VolumeMaskShader::Invert4x4(const float m[4][4], float out[4][4]) {
+    double a[4][8]{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            a[r][c] = m[r][c];
+            a[r][c + 4] = (r == c) ? 1.0 : 0.0;
+        }
+    }
+
+    for (int col = 0; col < 4; ++col) {
+        int pivot = col;
+        double best = std::fabs(a[col][col]);
+        for (int r = col + 1; r < 4; ++r) {
+            if (std::fabs(a[r][col]) > best) {
+                best = std::fabs(a[r][col]);
+                pivot = r;
+            }
+        }
+        if (best < 1e-12) {
+            return false;
+        }
+        if (pivot != col) {
+            for (int c = 0; c < 8; ++c) {
+                std::swap(a[col][c], a[pivot][c]);
+            }
+        }
+        const double diag = a[col][col];
+        for (int c = 0; c < 8; ++c) {
+            a[col][c] /= diag;
+        }
+        for (int r = 0; r < 4; ++r) {
+            if (r == col) continue;
+            const double factor = a[r][col];
+            for (int c = 0; c < 8; ++c) {
+                a[r][c] -= factor * a[col][c];
+            }
+        }
+    }
+
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r][c] = static_cast<float>(a[r][c + 4]);
+        }
+    }
+    return true;
 }
 
 void VolumeMaskShader::HookedLightingSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags) {
@@ -90,6 +251,14 @@ void VolumeMaskShader::EnsureTickerStarted() {
 void VolumeMaskShader::StageCPUDataFromGameThread() {
     const auto& cfg = Config::GetSingleton().GetSettings();
     ArmorTearVolumeCBData cb{};
+    float invMat[4][4]{};
+    bool invOk = false;
+
+    if (_hasActiveState.load(std::memory_order_relaxed)) {
+        if (auto* cam = RE::Main::WorldRootCamera()) {
+            invOk = Invert4x4(cam->GetRuntimeData().worldToCam, invMat);
+        }
+    }
 
     {
         std::scoped_lock lock(_cpuMutex);
@@ -120,6 +289,10 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
             }
         }
         _stagedCB = cb;
+        if (invOk) {
+            std::memcpy(_stagedInvWorldToClip, invMat, sizeof(invMat));
+            _hasValidInvMat = true;
+        }
     }
     _cbDirty.store(true, std::memory_order_release);
 }
@@ -151,7 +324,7 @@ void VolumeMaskShader::ClearBinding() {
 }
 
 bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
-    if (_activeBuffer && _emptyBuffer && _noDepthWriteDSS) {
+    if (_activeBuffer && _emptyBuffer && _depthCB && _depthTearPS) {
         return true;
     }
     if (!device) {
@@ -182,21 +355,46 @@ bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
         }
     }
 
-    if (!_noDepthWriteDSS) {
-        // Suppress depth writes (and reject fragments) during depth prepass for torn player armor
-        D3D11_DEPTH_STENCIL_DESC dss{};
-        dss.DepthEnable = TRUE;
-        dss.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-        dss.DepthFunc = D3D11_COMPARISON_NEVER;
-        dss.StencilEnable = FALSE;
-        if (FAILED(device->CreateDepthStencilState(&dss, _noDepthWriteDSS.GetAddressOf()))) {
+    if (!_depthCB) {
+        D3D11_BUFFER_DESC dDesc{};
+        dDesc.ByteWidth = sizeof(DepthTearCBData);
+        dDesc.Usage = D3D11_USAGE_DYNAMIC;
+        dDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        dDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device->CreateBuffer(&dDesc, nullptr, _depthCB.GetAddressOf()))) {
+            return false;
+        }
+    }
+
+    if (!_depthTearPS) {
+        Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
+        Microsoft::WRL::ComPtr<ID3DBlob> errBlob;
+        const HRESULT hr = D3DCompile(
+            kDepthTearHLSL,
+            std::strlen(kDepthTearHLSL),
+            "ArmorTearDepthPS.hlsl",
+            nullptr,
+            nullptr,
+            "main",
+            "ps_5_0",
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            psBlob.GetAddressOf(),
+            errBlob.GetAddressOf());
+        if (FAILED(hr) || !psBlob) {
+            if (errBlob) {
+                logs::error("ArmorTearDepthPS compile error: {}", static_cast<const char*>(errBlob->GetBufferPointer()));
+            }
+            return false;
+        }
+        if (FAILED(device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, _depthTearPS.GetAddressOf()))) {
             return false;
         }
     }
 
     if (!_loggedBufferInit) {
         _loggedBufferInit = true;
-        logs::info("Created CB13 buffers + depth-prepass skip DSS on render thread (tid={}).", GetCurrentThreadId());
+        logs::info("Created CB13 buffers + runtime ArmorTearDepthPS on render thread (tid={}).", GetCurrentThreadId());
     }
     return true;
 }
@@ -210,13 +408,11 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
         return false;
     }
 
-    // Must be skinned geometry (excludes rigid weapons, shields, and props)
     const auto& rt = geom->GetGeometryRuntimeData();
     if (!rt.skinInstance) {
         return false;
     }
 
-    // Exclude player skin, face, hair, and eyes
     if (auto* effect = rt.properties[RE::BSGeometry::States::kEffect].get()) {
         if (auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(effect)) {
             if (shader->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace)) {
@@ -249,27 +445,83 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    // Suppress depth prepass for torn player armor so skin and background behind discarded pixels pass Z-test
-    ctx->OMGetDepthStencilState(_savedUtilDSS.ReleaseAndGetAddressOf(), &_savedUtilStencilRef);
-    ctx->OMSetDepthStencilState(_noDepthWriteDSS.Get(), _savedUtilStencilRef);
-    _utilDepthOverridden = true;
+    // Distinguish camera depth prepass from shadow maps: shadow maps use square viewports (e.g. 2048x2048)
+    D3D11_VIEWPORT vp{};
+    UINT numVP = 1;
+    ctx->RSGetViewports(&numVP, &vp);
+    if (numVP == 0 || vp.Width < 64.0f || vp.Height < 64.0f || std::fabs(vp.Width - vp.Height) < 2.0f) {
+        return;
+    }
 
-    if (!_loggedFirstDepthSkip) {
-        _loggedFirstDepthSkip = true;
-        logs::info("Suppressed depth prepass for torn player armor draw (tid={}).", GetCurrentThreadId());
+    // Only replace null PS (opaque depth-only prepass) so existing alpha-tested cutout PS isn't overwritten
+    ctx->PSGetShader(_savedUtilPS.ReleaseAndGetAddressOf(), nullptr, nullptr);
+    if (_savedUtilPS != nullptr) {
+        _savedUtilPS.Reset();
+        return;
+    }
+
+    DepthTearCBData depthData{};
+    ArmorTearVolumeCBData volCopy{};
+    bool matOk = false;
+    {
+        std::scoped_lock lock(_cpuMutex);
+        matOk = _hasValidInvMat;
+        if (matOk) {
+            std::memcpy(depthData.invWorldToClip, _stagedInvWorldToClip, sizeof(depthData.invWorldToClip));
+        }
+        volCopy = _stagedCB;
+    }
+    if (!matOk || volCopy.volumeCount == 0) {
+        return;
+    }
+
+    depthData.viewportParams[0] = vp.TopLeftX;
+    depthData.viewportParams[1] = vp.TopLeftY;
+    depthData.viewportParams[2] = 1.0f / vp.Width;
+    depthData.viewportParams[3] = 1.0f / vp.Height;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(ctx->Map(_depthCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, &depthData, sizeof(depthData));
+        ctx->Unmap(_depthCB.Get(), 0);
+    }
+
+    if (_cbDirty.exchange(false, std::memory_order_acq_rel)) {
+        D3D11_MAPPED_SUBRESOURCE mappedVol{};
+        if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedVol))) {
+            std::memcpy(mappedVol.pData, &volCopy, sizeof(volCopy));
+            ctx->Unmap(_activeBuffer.Get(), 0);
+        }
+    }
+
+    ctx->PSGetConstantBuffers(kDepthCBSlot, 1, _savedUtilCB12.ReleaseAndGetAddressOf());
+    ID3D11Buffer* dcb = _depthCB.Get();
+    ID3D11Buffer* acb = _activeBuffer.Get();
+    ctx->PSSetConstantBuffers(kDepthCBSlot, 1, &dcb);
+    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &acb);
+    ctx->PSSetShader(_depthTearPS.Get(), nullptr, 0);
+    _utilPSOverridden = true;
+
+    if (!_loggedFirstDepthPS) {
+        _loggedFirstDepthPS = true;
+        logs::info("Bound ArmorTearDepthPS on camera depth prepass (vp={}x{}, tid={}).",
+                   static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
     }
 }
 
 void VolumeMaskShader::OnUtilityRestoreGeometry() {
-    if (!_utilDepthOverridden) {
+    if (!_utilPSOverridden) {
         return;
     }
-    _utilDepthOverridden = false;
+    _utilPSOverridden = false;
     auto* renderer = RE::BSRenderManager::GetSingleton();
     if (auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr) {
-        ctx->OMSetDepthStencilState(_savedUtilDSS.Get(), _savedUtilStencilRef);
+        ctx->PSSetShader(_savedUtilPS.Get(), nullptr, 0);
+        ID3D11Buffer* prev12 = _savedUtilCB12.Get();
+        ctx->PSSetConstantBuffers(kDepthCBSlot, 1, &prev12);
     }
-    _savedUtilDSS.Reset();
+    _savedUtilPS.Reset();
+    _savedUtilCB12.Reset();
 }
 
 void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
@@ -309,8 +561,6 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
 
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
     if (useActive) {
-        // Clone current DSS (preserving CS stencil masks) with LESS_EQUAL + DepthWriteMask=ALL
-        // so intact armor writes depth + G-Buffer while discarded tear pixels leave skin/background intact!
         ctx->OMGetDepthStencilState(_savedLightDSS.ReleaseAndGetAddressOf(), &_savedLightStencilRef);
         if (!_armorLightingDSS) {
             D3D11_DEPTH_STENCIL_DESC desc{};

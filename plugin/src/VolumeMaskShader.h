@@ -25,14 +25,25 @@ struct alignas(16) ArmorTearVolumeCBData {
 
 static_assert(sizeof(ArmorTearVolumeCBData) == 18 * 16, "CB13 layout must match ArmorTearVolumeMask.hlsl (18 float4s)");
 
+// 16-byte aligned GPU constant buffer for depth-prepass tear PS (register b12)
+struct alignas(16) DepthTearCBData {
+    float invWorldToClip[4][4]{};           // Inverse of NiCamera::worldToCam (clip -> true Skyrim world)
+    float viewportParams[4]{};              // xy = topLeft, zw = 1/width, 1/height
+};
+
+static_assert(sizeof(DepthTearCBData) == 5 * 16, "DepthTearCB must be 16-byte aligned");
+
 class VolumeMaskShader {
 public:
     static constexpr UINT kConstantBufferSlot = 13;
+    static constexpr UINT kDepthCBSlot = 12;
 
     static VolumeMaskShader& GetSingleton();
 
     // Hooks BSLightingShader & BSUtilityShader SetupGeometry/RestoreGeometry (slots 0x06 / 0x07).
-    // - BSUtilityShader: suppresses depth-prepass writes for torn player armor so skin/background behind holes pass Z-test.
+    // - BSUtilityShader (camera depth prepass only, skipping shadow maps): binds a tiny SV_Position-only
+    //   depth-tear pixel shader so intact armor writes normal Z-depth (preserving AO/shadows/color!)
+    //   while torn pixels discard depth so skin/background behind holes pass Z-test cleanly.
     // - BSLightingShader: binds active CB13 + LESS_EQUAL depth write for torn player armor, empty CB13 for everything else.
     bool InstallRenderHook();
 
@@ -51,6 +62,7 @@ private:
     void StageCPUDataFromGameThread();
     void EnsureTickerStarted();
     bool EnsureRenderResources(ID3D11Device* device);
+    static bool Invert4x4(const float m[4][4], float out[4][4]);
     static bool IsPlayerArmorGeometry(RE::BSGeometry* geom);
 
     static void HookedLightingSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags);
@@ -66,6 +78,8 @@ private:
     std::mutex _cpuMutex;
     TearState _activeState{};
     ArmorTearVolumeCBData _stagedCB{};
+    float _stagedInvWorldToClip[4][4]{};
+    bool _hasValidInvMat = false;
     bool _hookInstalled = false;
     bool _tickerStarted = false;
     std::atomic<bool> _hasActiveState{ false };
@@ -75,13 +89,14 @@ private:
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
     Microsoft::WRL::ComPtr<ID3D11Buffer> _activeBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _emptyBuffer;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _noDepthWriteDSS;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _depthCB;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> _depthTearPS;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _armorLightingDSS;
 
-    // Per-draw saved depth-stencil state (render thread only)
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _savedUtilDSS;
-    UINT _savedUtilStencilRef = 0;
-    bool _utilDepthOverridden = false;
+    // Per-draw saved state (render thread only)
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> _savedUtilPS;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _savedUtilCB12;
+    bool _utilPSOverridden = false;
 
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _savedLightDSS;
     UINT _savedLightStencilRef = 0;
@@ -91,7 +106,7 @@ private:
     bool _loggedBufferInit = false;
     bool _loggedFirstUpload = false;
     bool _loggedFirstArmorBind = false;
-    bool _loggedFirstDepthSkip = false;
+    bool _loggedFirstDepthPS = false;
 };
 
 }  // namespace ArmorTear
