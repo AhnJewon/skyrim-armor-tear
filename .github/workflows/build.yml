@@ -25,6 +25,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:

@@ -6,6 +6,10 @@ import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .backup import SnapshotSession
 
 
 @dataclass
@@ -39,11 +43,12 @@ def patch_osp_disable_zaps(
     osp_path: Path,
     output_slider_sets_dir: Path,
     dry_run: bool = False,
+    snapshot: SnapshotSession | None = None,
 ) -> OspPatchResult:
     """Create a patched copy of an .osp file with all zap='true' sliders neutralized.
 
-    Also copies sibling .osd / .nif files referenced inside the same SliderSets folder
-    if needed so BodySlide can load the patched project cleanly as an MO2 override mod.
+    Also copies sibling .osd files referenced inside the same SliderSets folder
+    so BodySlide can load the patched project cleanly as an MO2 override mod.
     """
     out_osp = output_slider_sets_dir / osp_path.name
     res = OspPatchResult(source_osp=str(osp_path), output_osp=str(out_osp))
@@ -70,12 +75,16 @@ def patch_osp_disable_zaps(
 
     if res.modified and not dry_run:
         output_slider_sets_dir.mkdir(parents=True, exist_ok=True)
+        if snapshot is not None:
+            snapshot.record_before_write(out_osp)
         tree.write(out_osp, encoding="utf-8", xml_declaration=False)
 
         # Copy companion .osd files if present next to the .osp
         for osd in osp_path.parent.glob(f"{osp_path.stem}*.osd"):
             dst = output_slider_sets_dir / osd.name
             if not dst.exists():
+                if snapshot is not None:
+                    snapshot.record_before_write(dst)
                 shutil.copy2(osd, dst)
                 res.copied_osd_files.append(osd.name)
 

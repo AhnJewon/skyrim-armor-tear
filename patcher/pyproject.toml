@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "skyrim-armor-tear-patcher"
 version = "0.1.0"
-description = "Offline BodySlide (.osp) & SSE/AE .nif scanner, Zap-disable patcher, and manifest generator for Skyrim Armor Tear"
+description = "Offline BodySlide (.osp) & SSE/AE .nif scanner, Zap-disable patcher, rollback manager, and GUI for Skyrim Armor Tear"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 
 [project.scripts]
 armor-tear-patcher = "armor_tear_patcher.cli:main"
+armor-tear-gui = "armor_tear_patcher.gui:launch_gui"
 
 [tool.setuptools.packages.find]
 where = ["."]

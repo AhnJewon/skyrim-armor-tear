@@ -4,7 +4,9 @@
 
 ## 아키텍처
 
-1. **`patcher/` — 오프라인 의상 분석·풀바디 패처 (Python 3.10+, 무의존성)**
+1. **`patcher/` — 오프라인 의상 분석·풀바디 패처 & 원복 관리자 (Python 3.10+, 무의존성)**
+   * **데스크톱 GUI (`Launch_ArmorTear_GUI.bat` / `gui`)**: 경로 자동 감지, 원클릭 스캔·미리보기(Dry-Run)·패치 적용·스냅샷 원복(Rollback) 및 실시간 로그 창 제공
+   * **자동 백업 & 원복 (`backup.py` / `backups` / `rollback`)**: 패치 실행 전 변경·생성 대상 파일을 스냅샷(`.armor_tear_backups/<timestamp>`)으로 자동 기록하여 언제든 1클릭 원복 가능
    * **MO2 의상 스캐너 (`scan`)**: `modlist.txt`(구분선 필터 지원)를 읽어 `.osp`, `zap="true"` 슬라이더, 루즈 `.nif` 헤더(`NiAlphaProperty` 유무), `.bsa`, HDT-SMP XML을 자동 분류
    * **BodySlide Zap 해제 패처 (`patch-osp`)**: `.osp` 프로젝트의 `zap="true"` 슬라이더를 중립화한 MO2 오버라이드 폴더 생성 → BodySlide에서 풀바디 메쉬로 재빌드 가능
    * **런타임 매니페스트 생성 (`--manifest`)**: SKSE 플러그인이 읽는 `armor_tear_manifest.json` 생성
