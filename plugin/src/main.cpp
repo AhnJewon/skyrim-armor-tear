@@ -13,24 +13,47 @@ namespace {
 // Direct Win32 CreateFileW / WriteFile sink to avoid CRT bad-file-descriptor issues under MO2 USVFS.
 class Win32FileSink final : public spdlog::sinks::base_sink<std::mutex> {
 public:
-    explicit Win32FileSink(const std::filesystem::path& path) {
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-        _handle = CreateFileW(
-            path.c_str(),
-            GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr,
-            CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            nullptr);
-        if (_handle == INVALID_HANDLE_VALUE) {
+    explicit Win32FileSink(const std::filesystem::path& primaryPath) {
+        std::vector<std::filesystem::path> candidates;
+        candidates.push_back(primaryPath);
+
+        // Fallback 1: Game directory Data\SKSE\Plugins\SkyrimArmorTear.log (absolute path, USVFS-safe)
+        wchar_t exeBuf[MAX_PATH]{};
+        if (GetModuleFileNameW(nullptr, exeBuf, MAX_PATH) > 0) {
+            auto gameDir = std::filesystem::path(exeBuf).parent_path();
+            candidates.push_back(gameDir / L"Data" / L"SKSE" / L"Plugins" / L"SkyrimArmorTear.log");
+        }
+        // Fallback 2: Relative Data\SKSE\Plugins
+        candidates.push_back(std::filesystem::path(L"Data\\SKSE\\Plugins\\SkyrimArmorTear.log"));
+        // Fallback 3: %TEMP%\SkyrimArmorTear.log
+        wchar_t tmpBuf[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tmpBuf) > 0) {
+            candidates.push_back(std::filesystem::path(tmpBuf) / L"SkyrimArmorTear.log");
+        }
+
+        for (const auto& cand : candidates) {
+            std::error_code ec;
+            if (cand.has_parent_path()) {
+                std::filesystem::create_directories(cand.parent_path(), ec);
+            }
+            HANDLE h = CreateFileW(
+                cand.c_str(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr,
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                _handle = h;
+                _resolvedPath = cand;
+                break;
+            }
             const DWORD err = GetLastError();
-            OutputDebugStringA(("[SkyrimArmorTear] CreateFileW failed err=" + std::to_string(err) + "\n").c_str());
-            // Fallback to local plugin folder if Documents/SKSE is blocked
-            const auto fb = std::filesystem::path(L"Data\\SKSE\\Plugins\\SkyrimArmorTear.log");
-            _handle = CreateFileW(fb.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                  nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            OutputDebugStringA(("[SkyrimArmorTear] CreateFileW failed for '" + cand.string() + "' err=" + std::to_string(err) + "\n").c_str());
+        }
+        if (_handle == INVALID_HANDLE_VALUE) {
+            OutputDebugStringA("[SkyrimArmorTear] ERROR: All log file candidates failed!\n");
         }
     }
 
@@ -60,6 +83,7 @@ protected:
 
 private:
     HANDLE _handle = INVALID_HANDLE_VALUE;
+    std::filesystem::path _resolvedPath;
 };
 
 std::filesystem::path ResolveSKSELogPath() {
