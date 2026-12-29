@@ -190,6 +190,113 @@
         "step": 0.05,
         "sourceType": "ModSettingFloat"
       }
+    },
+    {
+      "text": "$SkyrimArmorTear_HdrSlots",
+      "type": "header"
+    },
+    {
+      "id": "bTearBody:Slots",
+      "text": "$SkyrimArmorTear_TearBody",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_TearBodyHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bTearHands:Slots",
+      "text": "$SkyrimArmorTear_TearHands",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_TearHandsHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bTearFeet:Slots",
+      "text": "$SkyrimArmorTear_TearFeet",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_TearFeetHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "bTearHead:Slots",
+      "text": "$SkyrimArmorTear_TearHead",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_TearHeadHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "text": "$SkyrimArmorTear_HdrMaterials",
+      "type": "header"
+    },
+    {
+      "id": "bAllowCloth:Materials",
+      "text": "$SkyrimArmorTear_AllowCloth",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_AllowClothHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "fClothMultiplier:Materials",
+      "text": "$SkyrimArmorTear_ClothMult",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "formatString": "{2}x",
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "bAllowLightArmor:Materials",
+      "text": "$SkyrimArmorTear_AllowLight",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_AllowLightHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "fLightArmorMultiplier:Materials",
+      "text": "$SkyrimArmorTear_LightMult",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "formatString": "{2}x",
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "bAllowHeavyArmor:Materials",
+      "text": "$SkyrimArmorTear_AllowHeavy",
+      "type": "switcher",
+      "help": "$SkyrimArmorTear_AllowHeavyHelp",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "fHeavyArmorMultiplier:Materials",
+      "text": "$SkyrimArmorTear_HeavyMult",
+      "type": "slider",
+      "valueOptions": {
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "formatString": "{2}x",
+        "sourceType": "ModSettingFloat"
+      }
     }
   ]
 }

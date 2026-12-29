@@ -157,7 +157,8 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
 
     while (intfc->GetNextRecordInfo(type, version, length)) {
         if (type != kRecordTypeStates ||
-            (version != kRecordVersionV1 && version != kRecordVersionV2 && version != kRecordVersion)) {
+            (version != kRecordVersionV1 && version != kRecordVersionV2 &&
+             version != kRecordVersionV3 && version != kRecordVersion)) {
             continue;
         }
 
@@ -180,7 +181,7 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                 break;
             }
 
-            if (version >= kRecordVersion) {
+            if (version >= kRecordVersionV3) {
                 std::uint8_t lockedByte = 0;
                 if (!intfc->ReadRecordData(lockedByte)) {
                     break;
@@ -198,8 +199,26 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                 }
                 st.volumes.resize(volCount);
                 for (std::uint32_t v = 0; v < volCount; ++v) {
-                    if (!intfc->ReadRecordData(st.volumes[v])) {
-                        break;
+                    if (version >= kRecordVersion) {
+                        if (!intfc->ReadRecordData(st.volumes[v])) {
+                            break;
+                        }
+                    } else {
+                        // Legacy v2/v3 TearVolume had 6 floats (without patternId/slashAngle)
+                        struct LegacyTearVolume {
+                            float localX, localY, localZ, radius, jaggedness, seed;
+                        } legacy{};
+                        if (!intfc->ReadRecordData(legacy)) {
+                            break;
+                        }
+                        st.volumes[v].localX = legacy.localX;
+                        st.volumes[v].localY = legacy.localY;
+                        st.volumes[v].localZ = legacy.localZ;
+                        st.volumes[v].radius = legacy.radius;
+                        st.volumes[v].jaggedness = legacy.jaggedness;
+                        st.volumes[v].seed = legacy.seed;
+                        st.volumes[v].patternId = 3.0f;
+                        st.volumes[v].slashAngle = 0.0f;
                     }
                 }
             }

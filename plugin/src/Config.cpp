@@ -64,6 +64,18 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.edgeDarkenWidth = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenWidth", _settings.edgeDarkenWidth));
     _settings.edgeDarkenStrength = static_cast<float>(ini.GetDoubleValue("VolumeShader", "fEdgeDarkenStrength", _settings.edgeDarkenStrength));
 
+    _settings.tearBody = ini.GetBoolValue("Slots", "bTearBody", _settings.tearBody);
+    _settings.tearHands = ini.GetBoolValue("Slots", "bTearHands", _settings.tearHands);
+    _settings.tearFeet = ini.GetBoolValue("Slots", "bTearFeet", _settings.tearFeet);
+    _settings.tearHead = ini.GetBoolValue("Slots", "bTearHead", _settings.tearHead);
+
+    _settings.allowCloth = ini.GetBoolValue("Materials", "bAllowCloth", _settings.allowCloth);
+    _settings.allowLightArmor = ini.GetBoolValue("Materials", "bAllowLightArmor", _settings.allowLightArmor);
+    _settings.allowHeavyArmor = ini.GetBoolValue("Materials", "bAllowHeavyArmor", _settings.allowHeavyArmor);
+    _settings.clothMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fClothMultiplier", _settings.clothMultiplier));
+    _settings.lightArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fLightArmorMultiplier", _settings.lightArmorMultiplier));
+    _settings.heavyArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fHeavyArmorMultiplier", _settings.heavyArmorMultiplier));
+
     for (std::size_t i = 0; i < 5; ++i) {
         const auto key = "iStage" + std::to_string(i) + "AlphaThreshold";
         const auto val = ini.GetLongValue("Visual", key.c_str(), _settings.stageThresholds[i]);

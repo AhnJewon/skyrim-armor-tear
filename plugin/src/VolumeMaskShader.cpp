@@ -274,7 +274,7 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
             cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
             cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
             cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-            cb.tearStageNorm = std::clamp(static_cast<float>(_activeState.stage) / 4.0f, 0.0f, 1.0f);
+            cb.minClipZ = cfg.minTearHeightZ;
 
             for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
                 const auto& v = _activeState.volumes[i];
@@ -283,9 +283,9 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
                 cb.centerRadius[i][2] = v.localZ;
                 cb.centerRadius[i][3] = v.radius;
                 cb.params[i][0] = v.jaggedness;
-                cb.params[i][1] = cb.tearStageNorm;
+                cb.params[i][1] = v.patternId;
                 cb.params[i][2] = v.seed;
-                cb.params[i][3] = 0.0f;
+                cb.params[i][3] = v.slashAngle;
             }
         }
         _stagedCB = cb;
@@ -430,7 +430,38 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
         }
     }
 
-    return true;
+    // Phase 4: Respect per-slot tear toggles (Body / Hands / Feet / Head) via player's BipedAnim
+    const auto& cfg = Config::GetSingleton().GetSettings();
+    if (auto biped = player->GetBiped()) {
+        auto matchesSlot = [&](RE::BIPED_OBJECT slot) -> bool {
+            const auto* slotObj = biped->objects[slot].partClone.get();
+            if (!slotObj) {
+                return false;
+            }
+            for (const RE::NiAVObject* cur = geom; cur; cur = cur->parent) {
+                if (cur == slotObj) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (matchesSlot(RE::BIPED_OBJECT::kFeet) || matchesSlot(RE::BIPED_OBJECT::kCalves)) {
+            return cfg.tearFeet;
+        }
+        if (matchesSlot(RE::BIPED_OBJECT::kHands) || matchesSlot(RE::BIPED_OBJECT::kForearms)) {
+            return cfg.tearHands;
+        }
+        if (matchesSlot(RE::BIPED_OBJECT::kHead) || matchesSlot(RE::BIPED_OBJECT::kHair) ||
+            matchesSlot(RE::BIPED_OBJECT::kCirclet) || matchesSlot(RE::BIPED_OBJECT::kLongHair)) {
+            return cfg.tearHead;
+        }
+        if (matchesSlot(RE::BIPED_OBJECT::kBody)) {
+            return cfg.tearBody;
+        }
+    }
+
+    return cfg.tearBody;
 }
 
 void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {

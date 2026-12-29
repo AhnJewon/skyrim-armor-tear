@@ -10,6 +10,65 @@ namespace ArmorTear {
 
 namespace {
 
+enum class ArmorMatClass {
+    Cloth,
+    Light,
+    Heavy
+};
+
+ArmorMatClass ClassifyArmorMaterial(const RE::TESObjectARMO* armor) {
+    if (!armor) {
+        return ArmorMatClass::Light;
+    }
+
+    // 1. Check explicit material keywords first (vanilla & standard mod armors)
+    static constexpr const char* kHeavyKeywords[] = {
+        "ArmorMaterialIron", "ArmorMaterialIronBanded", "ArmorMaterialSteel",
+        "ArmorMaterialSteelPlate", "ArmorMaterialDwarven", "ArmorMaterialOrcish",
+        "ArmorMaterialEbony", "ArmorMaterialDaedric", "ArmorMaterialDragonplate",
+        "ArmorMaterialImperialHeavy", "ArmorMaterialBlades", "ArmorMaterialFalmer",
+        "DLC1ArmorMaterialDawnguard", "DLC2ArmorMaterialBonemoldHeavy",
+        "DLC2ArmorMaterialNordicHeavy", "DLC2ArmorMaterialStalhrimHeavy"
+    };
+    for (const char* kw : kHeavyKeywords) {
+        if (armor->HasKeywordString(kw)) {
+            return ArmorMatClass::Heavy;
+        }
+    }
+
+    static constexpr const char* kLightKeywords[] = {
+        "ArmorMaterialLeather", "ArmorMaterialHide", "ArmorMaterialStudded",
+        "ArmorMaterialScaled", "ArmorMaterialElven", "ArmorMaterialElvenGilded",
+        "ArmorMaterialGlass", "ArmorMaterialDragonscale", "ArmorMaterialForsworn",
+        "ArmorMaterialImperialStudded", "ArmorMaterialImperialLight",
+        "ArmorMaterialStormcloak", "ArmorMaterialThievesGuild",
+        "ArmorMaterialDarkBrotherhood", "ArmorMaterialNightingale",
+        "DLC2ArmorMaterialChitinLight", "DLC2ArmorMaterialStalhrimLight"
+    };
+    for (const char* kw : kLightKeywords) {
+        if (armor->HasKeywordString(kw)) {
+            return ArmorMatClass::Light;
+        }
+    }
+
+    if (armor->HasKeywordString("ArmorClothing") ||
+        armor->HasKeywordString("ClothingBody") ||
+        armor->HasKeywordString("ClothingRich") ||
+        armor->HasKeywordString("ClothingPoor")) {
+        return ArmorMatClass::Cloth;
+    }
+
+    // 2. Fallback to mandatory TESObjectARMO ArmorType (100% reliable on custom outfits)
+    const auto armorType = armor->GetArmorType();
+    if (armorType == RE::BIPED_MODEL::ArmorType::kClothing) {
+        return ArmorMatClass::Cloth;
+    }
+    if (armorType == RE::BIPED_MODEL::ArmorType::kHeavyArmor) {
+        return ArmorMatClass::Heavy;
+    }
+    return ArmorMatClass::Light;
+}
+
 TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, float tearDmg) {
     const auto& cfg = Config::GetSingleton().GetSettings();
     TearVolume vol{};
@@ -25,7 +84,7 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
         localAngle = worldAngle - target->GetAngleZ();
     }
 
-    // Map torso surface cylinder (~14 units radius, Z=65..105 for waist-to-chest)
+    // Map torso surface cylinder (~14 units radius)
     const float torsoRadius = 14.0f;
     vol.localX = std::sin(localAngle) * torsoRadius;
     vol.localY = std::cos(localAngle) * torsoRadius;
@@ -40,9 +99,48 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
     vol.localZ = minZ + normZ * (maxZ - minZ);
     vol.seed = static_cast<float>(hash % 1000u) * 0.13f;
 
+    // Diagonal slash/tear orientation in [-1.15, +1.15] rad
+    const float normAng = static_cast<float>((hash >> 8) % 100u) / 100.0f;
+    vol.slashAngle = (normAng * 2.0f - 1.0f) * 1.15f;
+
+    // Select 3x3 pattern family based on weapon/attack type:
+    //   0..2 = Slash A/B/C (clean needle-tip cuts: swords/daggers)
+    //   3..5 = Tear  A/B/C (jagged sawtooth tears: axes, claws, power attacks)
+    //   6..8 = Rip   A/B/C (irregular holes/starbursts: maces, arrows, spells, beast bites)
+    const std::uint32_t subVariant = (hash >> 16) % 3u;
+    const bool isPower = event->flags.any(RE::TESHitEvent::Flag::kPowerAttack);
+    std::uint32_t familyBase = 6u;  // Default: Rip (creature bite / blunt / unknown)
+    float baseJagged = 0.85f;
+
+    if (auto* srcForm = RE::TESForm::LookupByID(event->source)) {
+        if (auto* weap = srcForm->As<RE::TESObjectWEAP>()) {
+            const auto wtype = weap->GetWeaponType();
+            if (wtype == RE::WEAPON_TYPE::kOneHandSword ||
+                wtype == RE::WEAPON_TYPE::kTwoHandSword ||
+                wtype == RE::WEAPON_TYPE::kOneHandDagger) {
+                familyBase = isPower ? 3u : 0u;
+                baseJagged = isPower ? 0.78f : 0.22f;
+            } else if (wtype == RE::WEAPON_TYPE::kOneHandAxe ||
+                       wtype == RE::WEAPON_TYPE::kTwoHandAxe ||
+                       wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
+                familyBase = 3u;
+                baseJagged = 0.82f;
+            } else {
+                // Mace, Warhammer, Bow, Crossbow, Staff
+                familyBase = 6u;
+                baseJagged = 0.86f;
+            }
+        } else if (srcForm->As<RE::SpellItem>() || srcForm->As<RE::EnchantmentItem>()) {
+            familyBase = 6u;
+            baseJagged = 0.88f;
+        }
+    }
+
+    vol.patternId = static_cast<float>(familyBase + subVariant);
+    vol.jaggedness = baseJagged;
+
     const float dmgScale = std::clamp(tearDmg / 15.0f, 0.7f, 1.8f);
     vol.radius = std::clamp(cfg.baseTearRadius * dmgScale, 3.5f, cfg.maxTearRadius);
-    vol.jaggedness = event->flags.any(RE::TESHitEvent::Flag::kPowerAttack) ? 0.85f : 0.60f;
     return vol;
 }
 
@@ -127,7 +225,27 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
         }
     }
 
-    const float tearDmg = ComputeTearDamage(event);
+    // Phase 4: Material / ArmorType filter & multiplier
+    const auto matClass = ClassifyArmorMaterial(bodyArmor);
+    float matMult = 1.0f;
+    if (matClass == ArmorMatClass::Cloth) {
+        if (!cfg.allowCloth) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        matMult = cfg.clothMultiplier;
+    } else if (matClass == ArmorMatClass::Light) {
+        if (!cfg.allowLightArmor) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        matMult = cfg.lightArmorMultiplier;
+    } else {
+        if (!cfg.allowHeavyArmor) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        matMult = cfg.heavyArmorMultiplier;
+    }
+
+    const float tearDmg = std::max(0.5f, ComputeTearDamage(event) * matMult);
     const TearVolume hitVol = ComputeHitVolume(event, targetActor, tearDmg);
     const auto next = DamageStateManager::GetSingleton().ApplyDamage(
         targetActor->GetFormID(), bodyArmor->GetFormID(), tearDmg, hitVol);
@@ -138,9 +256,11 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
             maxMergedRadius = v.radius;
         }
     }
-    logs::info("Hit Actor {:08X} Armor {:08X} -> stage {} (durability {:.1f}/{:.1f}, volumes {}, localZ {:.1f}, hitR {:.1f}, maxR {:.1f})",
-               targetActor->GetFormID(), bodyArmor->GetFormID(), next.stage,
-               next.durability, next.maxDurability, next.volumes.size(), hitVol.localZ, hitVol.radius, maxMergedRadius);
+    logs::info("Hit Actor {:08X} Armor {:08X} (mat={}) -> stage {} (durability {:.1f}/{:.1f}, volumes {}, pat={}, localZ {:.1f}, hitR {:.1f}, maxR {:.1f})",
+               targetActor->GetFormID(), bodyArmor->GetFormID(),
+               matClass == ArmorMatClass::Cloth ? "cloth" : (matClass == ArmorMatClass::Light ? "light" : "heavy"),
+               next.stage, next.durability, next.maxDurability, next.volumes.size(),
+               static_cast<int>(hitVol.patternId), hitVol.localZ, hitVol.radius, maxMergedRadius);
     MaskRenderer::GetSingleton().ApplyTearVisual(targetActor, bodyArmor, next);
 
     return RE::BSEventNotifyControl::kContinue;

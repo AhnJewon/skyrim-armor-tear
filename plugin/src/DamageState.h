@@ -24,6 +24,8 @@ struct TearVolume {
     float radius = 6.5f;
     float jaggedness = 0.65f;
     float seed = 1.0f;
+    float patternId = 3.0f;   // 0..2 Slash A/B/C, 3..5 Tear A/B/C, 6..8 Rip A/B/C
+    float slashAngle = 0.0f;  // Orientation in radians on torso tangent plane
 };
 
 struct TearState {
@@ -41,7 +43,8 @@ public:
     static constexpr std::uint32_t kRecordTypeStates = 'STAT';
     static constexpr std::uint32_t kRecordVersionV1 = 1;
     static constexpr std::uint32_t kRecordVersionV2 = 2;
-    static constexpr std::uint32_t kRecordVersion = 3;
+    static constexpr std::uint32_t kRecordVersionV3 = 3;
+    static constexpr std::uint32_t kRecordVersion = 4;
 
     static DamageStateManager& GetSingleton();
 

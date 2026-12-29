@@ -30,6 +30,20 @@ struct Settings {
     float edgeDarkenWidth = 2.2f;
     float edgeDarkenStrength = 0.45f;
 
+    // Phase 4: Per-slot tear toggles
+    bool tearBody = true;
+    bool tearHands = false;
+    bool tearFeet = false;
+    bool tearHead = false;
+
+    // Phase 4: Material / ArmorType filters & multipliers (keywords first, fallback to Clothing/Light/Heavy)
+    bool allowCloth = true;
+    bool allowLightArmor = true;
+    bool allowHeavyArmor = true;
+    float clothMultiplier = 1.40f;
+    float lightArmorMultiplier = 1.00f;
+    float heavyArmorMultiplier = 0.55f;
+
     // Phase 1 fallback: Progressive alpha threshold values per tear stage (0..4)
     std::uint8_t stageThresholds[5] = { 128, 152, 180, 208, 236 };
 };

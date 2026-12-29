@@ -20,7 +20,7 @@ struct alignas(16) ArmorTearVolumeCBData {
     std::uint32_t volumeCount = 0;
     float edgeDarkenWidth = 2.2f;
     float edgeDarkenStrength = 0.45f;
-    float tearStageNorm = 0.0f;
+    float minClipZ = 62.0f;
 };
 
 static_assert(sizeof(ArmorTearVolumeCBData) == 18 * 16, "CB13 layout must match ArmorTearVolumeMask.hlsl (18 float4s)");
