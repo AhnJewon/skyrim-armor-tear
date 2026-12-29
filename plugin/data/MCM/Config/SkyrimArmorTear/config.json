@@ -1,91 +1,91 @@
 {
   "modName": "SkyrimArmorTear",
-  "displayName": "Skyrim Armor Tear",
+  "displayName": "$SkyrimArmorTear_ModName",
   "minMcmVersion": 2,
   "pluginRequirements": [
     "SkyrimArmorTear.esp"
   ],
   "content": [
     {
-      "text": "일반 설정 (General)",
+      "text": "$SkyrimArmorTear_HdrGeneral",
       "type": "header"
     },
     {
       "id": "bEnabled:General",
-      "text": "모드 활성화",
+      "text": "$SkyrimArmorTear_Enabled",
       "type": "switcher",
-      "help": "동적 의상 파손 모드를 켜거나 끕니다.",
+      "help": "$SkyrimArmorTear_EnabledHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
       "id": "bPlayerOnly:General",
-      "text": "플레이어만 적용",
+      "text": "$SkyrimArmorTear_PlayerOnly",
       "type": "switcher",
-      "help": "켜면 플레이어 의상만 파손을 추적합니다.",
+      "help": "$SkyrimArmorTear_PlayerOnlyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
       "id": "bLockAllTears:General",
-      "text": "현재 찢김 상태 전체 고정 (Lock)",
+      "text": "$SkyrimArmorTear_LockAll",
       "type": "switcher",
-      "help": "켜면 모든 의상이 현재 찢김 단계에서 더 이상 파손되지 않습니다.",
+      "help": "$SkyrimArmorTear_LockAllHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
       "id": "bRepairOnUnequip:General",
-      "text": "의상 해제 시 자동 수리",
+      "text": "$SkyrimArmorTear_RepairUnequip",
       "type": "switcher",
-      "help": "켜면 의상을 벗었다 다시 입을 때 파손 상태가 초기화됩니다.",
+      "help": "$SkyrimArmorTear_RepairUnequipHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
       "id": "bShowNotifications:General",
-      "text": "잠금/수리 알림 표시",
+      "text": "$SkyrimArmorTear_Notifications",
       "type": "switcher",
-      "help": "단축키로 잠금 또는 수리 시 화면 좌측 상단 알림을 표시합니다.",
+      "help": "$SkyrimArmorTear_NotificationsHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
-      "text": "단축키 (Hotkeys)",
+      "text": "$SkyrimArmorTear_HdrHotkeys",
       "type": "header"
     },
     {
       "id": "iLockHotkey:Hotkeys",
-      "text": "현재 찢김 상태 고정/해제 키",
+      "text": "$SkyrimArmorTear_LockHotkey",
       "type": "keymap",
-      "help": "기본값: F8. 마음에 드는 노출/파손 단계를 고정합니다.",
+      "help": "$SkyrimArmorTear_LockHotkeyHelp",
       "valueOptions": {
         "sourceType": "ModSettingInt"
       }
     },
     {
       "id": "iRepairHotkey:Hotkeys",
-      "text": "즉시 수리 키",
+      "text": "$SkyrimArmorTear_RepairHotkey",
       "type": "keymap",
-      "help": "기본값: F9. 현재 입은 의상을 즉시 원복합니다.",
+      "help": "$SkyrimArmorTear_RepairHotkeyHelp",
       "valueOptions": {
         "sourceType": "ModSettingInt"
       }
     },
     {
-      "text": "내구도 및 배율 (Durability)",
+      "text": "$SkyrimArmorTear_HdrDurability",
       "type": "header"
     },
     {
       "id": "fBaseDurability:Durability",
-      "text": "기본 의상 내구도",
+      "text": "$SkyrimArmorTear_BaseDurability",
       "type": "slider",
-      "help": "낮을수록 더 빨리 찢어집니다.",
+      "help": "$SkyrimArmorTear_BaseDurabilityHelp",
       "valueOptions": {
         "min": 20,
         "max": 300,
@@ -95,7 +95,7 @@
     },
     {
       "id": "fSlashMultiplier:Durability",
-      "text": "참격(검/도끼) 파손 배율",
+      "text": "$SkyrimArmorTear_SlashMult",
       "type": "slider",
       "valueOptions": {
         "min": 0.1,
@@ -107,7 +107,7 @@
     },
     {
       "id": "fBluntMultiplier:Durability",
-      "text": "타격(철퇴) 파손 배율",
+      "text": "$SkyrimArmorTear_BluntMult",
       "type": "slider",
       "valueOptions": {
         "min": 0.1,
@@ -119,7 +119,7 @@
     },
     {
       "id": "fPowerAttackMultiplier:Durability",
-      "text": "강공격 파손 배율",
+      "text": "$SkyrimArmorTear_PowerMult",
       "type": "slider",
       "valueOptions": {
         "min": 1.0,
@@ -130,14 +130,14 @@
       }
     },
     {
-      "text": "3D 찢김 부위 & 볼륨 (Volume Shader)",
+      "text": "$SkyrimArmorTear_HdrVolume",
       "type": "header"
     },
     {
       "id": "fMinTearHeightZ:VolumeShader",
-      "text": "최저 찢김 높이 Z (하체/골반)",
+      "text": "$SkyrimArmorTear_MinZ",
       "type": "slider",
-      "help": "48 근처가 골반/하체, 70 이상이 허리/상체입니다.",
+      "help": "$SkyrimArmorTear_MinZHelp",
       "valueOptions": {
         "min": 35,
         "max": 95,
@@ -147,9 +147,9 @@
     },
     {
       "id": "fMaxTearHeightZ:VolumeShader",
-      "text": "최고 찢김 높이 Z (가슴/어깨)",
+      "text": "$SkyrimArmorTear_MaxZ",
       "type": "slider",
-      "help": "95~106 근처가 가슴/어깨 높이입니다.",
+      "help": "$SkyrimArmorTear_MaxZHelp",
       "valueOptions": {
         "min": 70,
         "max": 120,
@@ -159,7 +159,7 @@
     },
     {
       "id": "fBaseTearRadius:VolumeShader",
-      "text": "기본 찢김 반경",
+      "text": "$SkyrimArmorTear_BaseRadius",
       "type": "slider",
       "valueOptions": {
         "min": 2.0,
@@ -170,9 +170,9 @@
     },
     {
       "id": "fMaxTearRadius:VolumeShader",
-      "text": "최대 찢김 반경",
+      "text": "$SkyrimArmorTear_MaxRadius",
       "type": "slider",
-      "help": "클수록 누적 피격 시 넓은 부위가 노출됩니다.",
+      "help": "$SkyrimArmorTear_MaxRadiusHelp",
       "valueOptions": {
         "min": 8.0,
         "max": 35.0,
@@ -182,7 +182,7 @@
     },
     {
       "id": "fEdgeDarkenStrength:VolumeShader",
-      "text": "찢김 경계 음영 강도",
+      "text": "$SkyrimArmorTear_EdgeDarken",
       "type": "slider",
       "valueOptions": {
         "min": 0.0,

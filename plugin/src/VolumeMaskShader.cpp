@@ -1,7 +1,7 @@
 #include "VolumeMaskShader.h"
 
 #include "Config.h"
-#include "RE/R/Renderer.h"
+#include "RE/B/BSRenderManager.h"
 
 namespace ArmorTear {
 
@@ -20,9 +20,9 @@ bool VolumeMaskShader::Initialize() {
     }
     _initAttempted = true;
 
-    auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+    auto* renderer = RE::BSRenderManager::GetSingleton();
     if (!renderer) {
-        logs::warn("BSGraphics::Renderer unavailable; deferring VolumeMaskShader init.");
+        logs::warn("BSRenderManager unavailable; deferring VolumeMaskShader init.");
         _initAttempted = false;
         return false;
     }
@@ -58,7 +58,7 @@ void VolumeMaskShader::UploadAndBind(const TearState& state) {
         return;
     }
 
-    auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+    auto* renderer = RE::BSRenderManager::GetSingleton();
     if (!renderer) {
         return;
     }
@@ -99,7 +99,7 @@ void VolumeMaskShader::ClearBinding() {
     if (!_buffer) {
         return;
     }
-    auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+    auto* renderer = RE::BSRenderManager::GetSingleton();
     if (!renderer) {
         return;
     }

@@ -24,8 +24,7 @@ void MaskRenderer::TraverseAndApplyAlpha(RE::NiAVObject* node, std::uint8_t thre
                     isSkin = true;
                 } else if (auto* mat = shader->material) {
                     const auto feat = mat->GetFeature();
-                    if (feat == RE::BSShaderMaterial::Feature::kSkinTint ||
-                        feat == RE::BSShaderMaterial::Feature::kFaceGen ||
+                    if (feat == RE::BSShaderMaterial::Feature::kFaceGen ||
                         feat == RE::BSShaderMaterial::Feature::kFaceGenRGBTint) {
                         isSkin = true;
                     }

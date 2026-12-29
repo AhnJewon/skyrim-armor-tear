@@ -50,6 +50,8 @@ jobs:
           name: SkyrimArmorTear-SKSE-DLL
           path: |
             plugin/build/release/SkyrimArmorTear.dll
+            plugin/data/SkyrimArmorTear.esp
             plugin/data/SKSE/Plugins/SkyrimArmorTear.ini
             plugin/data/MCM/**
+            plugin/data/Interface/**
             plugin/shaders/ArmorTearVolumeMask.hlsl
