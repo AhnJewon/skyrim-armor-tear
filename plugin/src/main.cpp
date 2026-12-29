@@ -5,9 +5,57 @@
 #include "VolumeMaskShader.h"
 
 #include <ShlObj.h>
+#include <spdlog/sinks/base_sink.h>
 #include <Windows.h>
 
 namespace {
+
+// Direct Win32 CreateFileW / WriteFile sink to avoid CRT bad-file-descriptor issues under MO2 USVFS.
+class Win32FileSink final : public spdlog::sinks::base_sink<std::mutex> {
+public:
+    explicit Win32FileSink(const std::filesystem::path& path) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        _handle = CreateFileW(
+            path.c_str(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (_handle == INVALID_HANDLE_VALUE) {
+            OutputDebugStringA(("[SkyrimArmorTear] CreateFileW failed err=" + std::to_string(GetLastError()) + "\n").c_str());
+        }
+    }
+
+    ~Win32FileSink() override {
+        if (_handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(_handle);
+            _handle = INVALID_HANDLE_VALUE;
+        }
+    }
+
+protected:
+    void sink_it_(const spdlog::details::log_msg& msg) override {
+        if (_handle == INVALID_HANDLE_VALUE) {
+            return;
+        }
+        spdlog::memory_buf_t formatted;
+        formatter_->format(msg, formatted);
+        DWORD written = 0;
+        WriteFile(_handle, formatted.data(), static_cast<DWORD>(formatted.size()), &written, nullptr);
+    }
+
+    void flush_() override {
+        if (_handle != INVALID_HANDLE_VALUE) {
+            FlushFileBuffers(_handle);
+        }
+    }
+
+private:
+    HANDLE _handle = INVALID_HANDLE_VALUE;
+};
 
 std::filesystem::path ResolveSKSELogPath() {
     PWSTR docsPath = nullptr;
@@ -20,26 +68,16 @@ std::filesystem::path ResolveSKSELogPath() {
     } else {
         base = std::filesystem::path("Data/SKSE/Plugins");
     }
-
-    std::error_code ec;
-    std::filesystem::create_directories(base, ec);
     return base / L"SkyrimArmorTear.log";
 }
 
 void SetupLog() {
     const auto logPath = ResolveSKSELogPath();
-    try {
-        auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(logPath.string(), true);
-        auto logger = std::make_shared<spdlog::logger>("global", std::move(sink));
-        logger->set_error_handler([](const std::string& msg) {
-            OutputDebugStringA(("[SkyrimArmorTear spdlog error] " + msg + "\n").c_str());
-        });
-        spdlog::set_default_logger(std::move(logger));
-        spdlog::set_level(spdlog::level::debug);
-        spdlog::flush_on(spdlog::level::info);
-    } catch (const std::exception& e) {
-        OutputDebugStringA(("[SkyrimArmorTear SetupLog failed] " + std::string(e.what()) + "\n").c_str());
-    }
+    auto sink = std::make_shared<Win32FileSink>(logPath);
+    auto logger = std::make_shared<spdlog::logger>("global", std::move(sink));
+    spdlog::set_default_logger(std::move(logger));
+    spdlog::set_level(spdlog::level::debug);
+    spdlog::flush_on(spdlog::level::info);
 }
 
 void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {

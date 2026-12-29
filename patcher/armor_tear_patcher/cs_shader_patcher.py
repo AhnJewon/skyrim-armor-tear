@@ -20,14 +20,14 @@ EVAL_MARKER = "// [SkyrimArmorTear] VolumeMask eval"
 
 INCLUDE_SNIPPET = """
 // [SkyrimArmorTear] VolumeMask include
-#if defined(PSHADER) && defined(SKINNED)
+#if defined(PSHADER)
 #include "ArmorTearVolumeMask.hlsl"
 #endif
 """
 
 EVAL_SNIPPET = """
 	// [SkyrimArmorTear] VolumeMask eval
-#if defined(PSHADER) && defined(SKINNED) && !defined(FACEGEN) && !defined(SKIN_TINT) && !defined(SKIN)
+#if defined(PSHADER) && !defined(FACEGEN) && !defined(FACEGEN_RGB_TINT) && !defined(SKIN) && !defined(EYE) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(WORLD_MAP)
 	if (g_TearVolumeCount > 0)
 	{
 		float3 tearTrueWorldPos = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;

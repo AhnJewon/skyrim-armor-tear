@@ -31,35 +31,26 @@ public:
 
     static VolumeMaskShader& GetSingleton();
 
-    // Hooks ID3D11DeviceContext::PSSetShader (vtable slot 9) on the game's real D3D11 immediate context.
-    // Works with Streamline D3D12 Frame Generation proxy and guarantees all D3D11 calls run on the render thread.
+    // Hooks BSLightingShader::SetupGeometry (vtable slot 0x06) to bind active vs empty CB13 per draw call.
+    // Chains cleanly with Community Shaders and guarantees only player worn armor receives tear volumes.
     bool InstallRenderHook();
 
     // Game-thread only: stages CPU data (zero D3D11 calls here).
     void SetActiveState(const TearState& state);
     void ClearBinding();
 
-    // Render-thread only (invoked from HookedPSSetShader).
-    void OnRenderThreadPSSetShader(ID3D11DeviceContext* ctx);
+    // Render-thread only (invoked from HookedSetupGeometry after original CS/game SetupGeometry).
+    void OnSetupGeometry(RE::BSRenderPass* pass);
 
 private:
     VolumeMaskShader() = default;
     void StageCPUDataFromGameThread();
     void EnsureTickerStarted();
+    bool EnsureBuffersCreated();
+    static bool IsPlayerArmorGeometry(RE::BSGeometry* geom);
 
-    using PSSetShaderFn = void(STDMETHODCALLTYPE*)(
-        ID3D11DeviceContext*,
-        ID3D11PixelShader*,
-        ID3D11ClassInstance* const*,
-        UINT);
-    static void STDMETHODCALLTYPE HookedPSSetShader(
-        ID3D11DeviceContext* ctx,
-        ID3D11PixelShader* ps,
-        ID3D11ClassInstance* const* classInstances,
-        UINT numClassInstances);
-
-    static inline PSSetShaderFn _origPSSetShader = nullptr;
-    static inline ID3D11DeviceContext* _targetContext = nullptr;
+    static void HookedSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags);
+    static inline REL::Relocation<decltype(HookedSetupGeometry)> _origSetupGeometry;
 
     std::mutex _cpuMutex;
     TearState _activeState{};
@@ -71,10 +62,12 @@ private:
     std::atomic<bool> _cbDirty{ true };
 
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
-    Microsoft::WRL::ComPtr<ID3D11Buffer> _buffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _activeBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _emptyBuffer;
     bool _loggedFirstHookCall = false;
     bool _loggedBufferInit = false;
     bool _loggedFirstUpload = false;
+    bool _loggedFirstArmorBind = false;
 };
 
 }  // namespace ArmorTear
