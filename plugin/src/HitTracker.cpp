@@ -103,14 +103,14 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
     const float normAng = static_cast<float>((hash >> 8) % 100u) / 100.0f;
     vol.slashAngle = (normAng * 2.0f - 1.0f) * 1.15f;
 
-    // Select 3x3 pattern family based on weapon/attack type:
-    //   0..2 = Slash A/B/C (clean needle-tip cuts: swords/daggers)
-    //   3..5 = Tear  A/B/C (jagged sawtooth tears: axes, claws, power attacks)
-    //   6..8 = Rip   A/B/C (irregular holes/starbursts: maces, arrows, spells, beast bites)
+    // Select 3x3 pattern family based on custom weapon_rules*.json -> standard WEAPON_TYPE -> random fallback:
+    //   0..2 = Slash A/B/C (clean needle-tip cuts: swords/daggers/katanas/rapiers)
+    //   3..5 = Tear  A/B/C (jagged sawtooth tears: axes, claws, whips, halberds, power attacks)
+    //   6..8 = Rip   A/B/C (irregular holes/starbursts: maces, warhammers, spears, arrows, spells, beast bites)
     const std::uint32_t subVariant = (hash >> 16) % 3u;
     const bool isPower = event->flags.any(RE::TESHitEvent::Flag::kPowerAttack);
-    std::uint32_t familyBase = 6u;  // Default: Rip (creature bite / blunt / unknown)
-    float baseJagged = 0.85f;
+    std::uint32_t familyBase = ((hash >> 20) % 3u) * 3u;  // Default for unknown custom attacks: Random (Slash/Tear/Rip)
+    float baseJagged = (familyBase == 0u) ? 0.22f : 0.84f;
 
     bool isNonHumanoidBeast = false;
     if (event->cause) {
@@ -121,30 +121,51 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
 
     if (auto* srcForm = RE::TESForm::LookupByID(event->source)) {
         if (auto* weap = srcForm->As<RE::TESObjectWEAP>()) {
-            const auto wtype = weap->GetWeaponType();
-            if (isNonHumanoidBeast && wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
-                // Beast bites/mauls (wolves, bears, sabrecats): Rip (6..8)
-                familyBase = 6u;
-                baseJagged = 0.86f;
-            } else if (wtype == RE::WEAPON_TYPE::kOneHandSword ||
-                wtype == RE::WEAPON_TYPE::kTwoHandSword ||
-                wtype == RE::WEAPON_TYPE::kOneHandDagger) {
-                familyBase = isPower ? 3u : 0u;
-                baseJagged = isPower ? 0.78f : 0.22f;
-            } else if (wtype == RE::WEAPON_TYPE::kOneHandAxe ||
-                       (wtype == RE::WEAPON_TYPE::kTwoHandAxe && !weap->HasKeywordString("WeapTypeWarhammer")) ||
-                       wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
-                familyBase = 3u;
-                baseJagged = 0.82f;
+            // Tier 1 & 2: Data-driven custom weapon rules (weapon_rules.json + weapon_rules_*.json addons)
+            if (auto customRule = Config::GetSingleton().MatchWeaponRule(weap)) {
+                if (customRule->pattern == WeaponPatternFamily::Slash) {
+                    familyBase = isPower ? 3u : 0u;
+                    baseJagged = isPower ? 0.78f : 0.22f;
+                } else if (customRule->pattern == WeaponPatternFamily::Tear) {
+                    familyBase = 3u;
+                    baseJagged = 0.82f;
+                } else if (customRule->pattern == WeaponPatternFamily::Rip) {
+                    familyBase = 6u;
+                    baseJagged = 0.86f;
+                } else {
+                    familyBase = ((hash >> 20) % 3u) * 3u;
+                    baseJagged = (familyBase == 0u) ? 0.22f : 0.84f;
+                }
             } else {
-                // Mace, Warhammer, Bow, Crossbow, Staff
-                familyBase = 6u;
-                baseJagged = 0.86f;
+                // Tier 3: Standard Skyrim WEAPON_TYPE mapping
+                const auto wtype = weap->GetWeaponType();
+                if (isNonHumanoidBeast && wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
+                    // Beast bites/mauls (wolves, bears, sabrecats): Rip (6..8)
+                    familyBase = 6u;
+                    baseJagged = 0.86f;
+                } else if (wtype == RE::WEAPON_TYPE::kOneHandSword ||
+                    wtype == RE::WEAPON_TYPE::kTwoHandSword ||
+                    wtype == RE::WEAPON_TYPE::kOneHandDagger) {
+                    familyBase = isPower ? 3u : 0u;
+                    baseJagged = isPower ? 0.78f : 0.22f;
+                } else if (wtype == RE::WEAPON_TYPE::kOneHandAxe ||
+                           (wtype == RE::WEAPON_TYPE::kTwoHandAxe && !weap->HasKeywordString("WeapTypeWarhammer")) ||
+                           wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
+                    familyBase = 3u;
+                    baseJagged = 0.82f;
+                } else {
+                    // Mace, Warhammer, Bow, Crossbow, Staff
+                    familyBase = 6u;
+                    baseJagged = 0.86f;
+                }
             }
         } else if (srcForm->As<RE::SpellItem>() || srcForm->As<RE::EnchantmentItem>()) {
             familyBase = 6u;
             baseJagged = 0.88f;
         }
+    } else if (isNonHumanoidBeast) {
+        familyBase = 6u;
+        baseJagged = 0.86f;
     }
 
     vol.patternId = static_cast<float>(familyBase + subVariant);
@@ -180,16 +201,21 @@ float HitTracker::ComputeTearDamage(const RE::TESHitEvent* event) {
 
     if (auto* srcForm = RE::TESForm::LookupByID(event->source)) {
         if (auto* weap = srcForm->As<RE::TESObjectWEAP>()) {
-            const auto type = weap->GetWeaponType();
-            const bool isWarhammer = (type == RE::WEAPON_TYPE::kTwoHandAxe) && weap->HasKeywordString("WeapTypeWarhammer");
-            if (isWarhammer || type == RE::WEAPON_TYPE::kOneHandMace) {
-                mult = cfg.bluntMultiplier;
-            } else if (type == RE::WEAPON_TYPE::kOneHandSword ||
-                type == RE::WEAPON_TYPE::kOneHandDagger ||
-                type == RE::WEAPON_TYPE::kOneHandAxe ||
-                type == RE::WEAPON_TYPE::kTwoHandSword ||
-                type == RE::WEAPON_TYPE::kTwoHandAxe) {
-                mult = cfg.slashMultiplier;
+            const auto customRule = Config::GetSingleton().MatchWeaponRule(weap);
+            if (customRule && customRule->damageMultiplier > 0.0f) {
+                mult = customRule->damageMultiplier;
+            } else {
+                const auto type = weap->GetWeaponType();
+                const bool isWarhammer = (type == RE::WEAPON_TYPE::kTwoHandAxe) && weap->HasKeywordString("WeapTypeWarhammer");
+                if (isWarhammer || type == RE::WEAPON_TYPE::kOneHandMace) {
+                    mult = cfg.bluntMultiplier;
+                } else if (type == RE::WEAPON_TYPE::kOneHandSword ||
+                    type == RE::WEAPON_TYPE::kOneHandDagger ||
+                    type == RE::WEAPON_TYPE::kOneHandAxe ||
+                    type == RE::WEAPON_TYPE::kTwoHandSword ||
+                    type == RE::WEAPON_TYPE::kTwoHandAxe) {
+                    mult = cfg.slashMultiplier;
+                }
             }
             base = std::max(cfg.minHitDamage, static_cast<float>(weap->GetAttackDamage()) * 0.45f);
         } else if (srcForm->As<RE::SpellItem>() || srcForm->As<RE::EnchantmentItem>()) {

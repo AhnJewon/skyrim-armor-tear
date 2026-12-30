@@ -1,6 +1,24 @@
 #pragma once
 
+#include <optional>
+#include <string>
+#include <vector>
+
 namespace ArmorTear {
+
+enum class WeaponPatternFamily : std::uint8_t {
+    Slash = 0,   // 0..2
+    Tear = 1,    // 3..5
+    Rip = 2,     // 6..8
+    Random = 3   // 0..8
+};
+
+struct WeaponRule {
+    std::string match;            // Keyword or lowercase name substring
+    std::string matchType = "keyword";  // "keyword", "name", or "any"
+    WeaponPatternFamily pattern = WeaponPatternFamily::Tear;
+    float damageMultiplier = 0.0f;  // <= 0 keeps default weapon-type multiplier
+};
 
 struct Settings {
     bool enabled = true;
@@ -57,14 +75,18 @@ public:
     [[nodiscard]] const Settings& GetSettings() const noexcept { return _settings; }
     [[nodiscard]] bool IsPluginInManifest(std::string_view pluginName) const;
     [[nodiscard]] std::size_t GetManifestCount() const noexcept { return _manifestPlugins.size(); }
+    [[nodiscard]] std::optional<WeaponRule> MatchWeaponRule(const RE::TESObjectWEAP* weap) const;
+    [[nodiscard]] std::size_t GetWeaponRuleCount() const noexcept { return _weaponRules.size(); }
 
 private:
     Config() = default;
     void LoadIni(const std::filesystem::path& iniPath);
     void LoadManifest(const std::filesystem::path& manifestPath);
+    void LoadWeaponRules(const std::filesystem::path& rulesDir);
 
     Settings _settings;
     std::unordered_set<std::string> _manifestPlugins;
+    std::vector<WeaponRule> _weaponRules;
 };
 
 }  // namespace ArmorTear

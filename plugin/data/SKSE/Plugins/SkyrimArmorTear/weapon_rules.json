@@ -1,0 +1,34 @@
+{
+  "_comment": "SkyrimArmorTear custom weapon rules. Addon mods can drop additional weapon_rules_*.json files into Data/SKSE/Plugins/SkyrimArmorTear/ without editing this file.",
+  "rules": [
+    { "match": "WeapTypeKatana",       "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.45 },
+    { "match": "WeapTypeRapier",       "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.35 },
+    { "match": "WeapTypeScythe",       "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.40 },
+    { "match": "WeapTypeSaber",        "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.40 },
+    { "match": "WeapTypeWakizashi",    "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.35 },
+    { "match": "WeapTypeTanto",        "matchType": "keyword", "pattern": "slash", "damageMultiplier": 1.35 },
+
+    { "match": "WeapTypeClaw",         "matchType": "keyword", "pattern": "tear",  "damageMultiplier": 1.40 },
+    { "match": "WeapTypeWhip",         "matchType": "keyword", "pattern": "tear",  "damageMultiplier": 1.25 },
+    { "match": "WeapTypeHalberd",      "matchType": "keyword", "pattern": "tear",  "damageMultiplier": 1.25 },
+    { "match": "WeapTypeGlaive",       "matchType": "keyword", "pattern": "tear",  "damageMultiplier": 1.30 },
+    { "match": "WeapTypeTwinblade",    "matchType": "keyword", "pattern": "tear",  "damageMultiplier": 1.35 },
+
+    { "match": "WeapTypeSpear",        "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 1.15 },
+    { "match": "WeapTypePike",         "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 1.15 },
+    { "match": "WeapTypeQuarterstaff", "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 0.70 },
+    { "match": "WeapTypeFlail",        "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 0.85 },
+    { "match": "WeapTypeMorningstar",  "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 0.90 },
+    { "match": "WeapTypeJavelin",      "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 1.15 },
+    { "match": "WeapTypeGun",          "matchType": "keyword", "pattern": "rip",   "damageMultiplier": 1.20 },
+
+    { "match": "katana",               "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.45 },
+    { "match": "nodachi",              "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.45 },
+    { "match": "rapier",               "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.35 },
+    { "match": "scythe",               "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.40 },
+    { "match": "claw",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.40 },
+    { "match": "whip",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 },
+    { "match": "spear",                "matchType": "name",    "pattern": "rip",   "damageMultiplier": 1.15 },
+    { "match": "halberd",              "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 }
+  ]
+}

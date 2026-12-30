@@ -29,6 +29,7 @@ void Config::Load() {
         LoadIni(mcmIni);
     }
     LoadManifest(baseDir / "SkyrimArmorTear" / "armor_tear_manifest.json");
+    LoadWeaponRules(baseDir / "SkyrimArmorTear");
 }
 
 void Config::LoadIni(const std::filesystem::path& iniPath) {
@@ -113,6 +114,100 @@ bool Config::IsPluginInManifest(std::string_view pluginName) const {
         return true;
     }
     return _manifestPlugins.contains(ToLowerAscii(pluginName));
+}
+
+void Config::LoadWeaponRules(const std::filesystem::path& rulesDir) {
+    _weaponRules.clear();
+    if (!std::filesystem::exists(rulesDir)) {
+        return;
+    }
+
+    // Load base weapon_rules.json first, then any drop-in addon files (weapon_rules_*.json)
+    std::vector<std::filesystem::path> files;
+    const auto baseFile = rulesDir / "weapon_rules.json";
+    if (std::filesystem::exists(baseFile)) {
+        files.push_back(baseFile);
+    }
+
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(rulesDir, ec)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const auto fname = ToLowerAscii(entry.path().filename().string());
+        if (fname.starts_with("weapon_rules_") && fname.ends_with(".json")) {
+            files.push_back(entry.path());
+        }
+    }
+
+    auto parsePattern = [](std::string_view s) -> WeaponPatternFamily {
+        const auto lo = ToLowerAscii(s);
+        if (lo == "slash") return WeaponPatternFamily::Slash;
+        if (lo == "tear") return WeaponPatternFamily::Tear;
+        if (lo == "rip") return WeaponPatternFamily::Rip;
+        return WeaponPatternFamily::Random;
+    };
+
+    for (const auto& fpath : files) {
+        try {
+            std::ifstream ifs(fpath);
+            nlohmann::json j;
+            ifs >> j;
+            if (!j.contains("rules") || !j["rules"].is_array()) {
+                continue;
+            }
+            for (const auto& item : j["rules"]) {
+                if (!item.is_object() || !item.contains("match") || !item["match"].is_string()) {
+                    continue;
+                }
+                WeaponRule r{};
+                r.match = item["match"].get<std::string>();
+                if (r.match.empty()) {
+                    continue;
+                }
+                if (item.contains("matchType") && item["matchType"].is_string()) {
+                    r.matchType = ToLowerAscii(item["matchType"].get<std::string>());
+                }
+                if (item.contains("pattern") && item["pattern"].is_string()) {
+                    r.pattern = parsePattern(item["pattern"].get<std::string>());
+                }
+                if (item.contains("damageMultiplier") && item["damageMultiplier"].is_number()) {
+                    r.damageMultiplier = item["damageMultiplier"].get<float>();
+                }
+                _weaponRules.push_back(std::move(r));
+            }
+        } catch (const std::exception& e) {
+            logs::warn("Failed to parse weapon rules {}: {}", fpath.string(), e.what());
+        }
+    }
+
+    if (!_weaponRules.empty()) {
+        logs::info("Loaded {} custom weapon rules from {} file(s).", _weaponRules.size(), files.size());
+    }
+}
+
+std::optional<WeaponRule> Config::MatchWeaponRule(const RE::TESObjectWEAP* weap) const {
+    if (!weap || _weaponRules.empty()) {
+        return std::nullopt;
+    }
+
+    const std::string lowerName = weap->GetName() ? ToLowerAscii(weap->GetName()) : std::string{};
+
+    for (const auto& rule : _weaponRules) {
+        const bool checkKw = (rule.matchType == "keyword" || rule.matchType == "any");
+        const bool checkName = (rule.matchType == "name" || rule.matchType == "any");
+
+        if (checkKw && weap->HasKeywordString(rule.match)) {
+            return rule;
+        }
+        if (checkName && !lowerName.empty()) {
+            const auto needle = ToLowerAscii(rule.match);
+            if (lowerName.find(needle) != std::string::npos) {
+                return rule;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace ArmorTear
