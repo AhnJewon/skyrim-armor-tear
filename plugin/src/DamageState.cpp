@@ -154,7 +154,7 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
             intfc->WriteRecordData(state.volumes[v]);
         }
     }
-    logs::info("Saved {} armor tear states (v4 with lock + 3D pattern volumes) to cosave.", savedCount);
+    logs::info("Saved {} armor tear states (v5 with lock + bone-anchored 3D pattern volumes) to cosave.", savedCount);
 }
 
 void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
@@ -168,7 +168,8 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
     while (intfc->GetNextRecordInfo(type, version, length)) {
         if (type != kRecordTypeStates ||
             (version != kRecordVersionV1 && version != kRecordVersionV2 &&
-             version != kRecordVersionV3 && version != kRecordVersion)) {
+             version != kRecordVersionV3 && version != kRecordVersionV4 &&
+             version != kRecordVersion)) {
             continue;
         }
 
@@ -213,6 +214,22 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                         if (!intfc->ReadRecordData(st.volumes[v])) {
                             break;
                         }
+                    } else if (version >= kRecordVersionV4) {
+                        struct LegacyV4TearVolume {
+                            float localX, localY, localZ, radius, jaggedness, seed, patternId, slashAngle;
+                        } legacy{};
+                        if (!intfc->ReadRecordData(legacy)) {
+                            break;
+                        }
+                        st.volumes[v].localX = legacy.localX;
+                        st.volumes[v].localY = legacy.localY;
+                        st.volumes[v].localZ = legacy.localZ;
+                        st.volumes[v].radius = legacy.radius;
+                        st.volumes[v].jaggedness = legacy.jaggedness;
+                        st.volumes[v].seed = legacy.seed;
+                        st.volumes[v].patternId = legacy.patternId;
+                        st.volumes[v].slashAngle = legacy.slashAngle;
+                        st.volumes[v].boneType = 0;
                     } else {
                         // Legacy v2/v3 TearVolume had 6 floats (without patternId/slashAngle)
                         struct LegacyTearVolume {
@@ -229,6 +246,7 @@ void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {
                         st.volumes[v].seed = legacy.seed;
                         st.volumes[v].patternId = 3.0f;
                         st.volumes[v].slashAngle = 0.0f;
+                        st.volumes[v].boneType = 0;
                     }
                 }
             }

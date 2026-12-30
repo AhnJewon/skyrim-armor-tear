@@ -26,6 +26,12 @@ struct TearVolume {
     float seed = 1.0f;
     float patternId = 3.0f;   // 0..2 Slash A/B/C, 3..5 Tear A/B/C, 6..8 Rip A/B/C
     float slashAngle = 0.0f;  // Orientation in radians on torso tangent plane
+    // Bone-anchored local offset (prevents holes drifting when walking/swaying/crouching)
+    // boneType: 0 = legacy actor root, 1 = NPC Pelvis [Pelv], 2 = NPC Spine2 [Spn2]
+    std::uint32_t boneType = 0;
+    float boneLocalX = 0.0f;
+    float boneLocalY = 0.0f;
+    float boneLocalZ = 0.0f;
 };
 
 struct TearState {
@@ -44,7 +50,8 @@ public:
     static constexpr std::uint32_t kRecordVersionV1 = 1;
     static constexpr std::uint32_t kRecordVersionV2 = 2;
     static constexpr std::uint32_t kRecordVersionV3 = 3;
-    static constexpr std::uint32_t kRecordVersion = 4;
+    static constexpr std::uint32_t kRecordVersionV4 = 4;
+    static constexpr std::uint32_t kRecordVersion = 5;
 
     static DamageStateManager& GetSingleton();
 

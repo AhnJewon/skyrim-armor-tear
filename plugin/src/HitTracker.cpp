@@ -173,6 +173,35 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
 
     const float dmgScale = std::clamp(tearDmg / 15.0f, 0.7f, 1.8f);
     vol.radius = std::clamp(cfg.baseTearRadius * dmgScale, 3.5f, cfg.maxTearRadius);
+
+    // Anchor hit position to the nearest animated torso bone (Pelvis or Spine2) so holes stay locked
+    // onto the outfit surface during walking, hip sway, idle breathing, and crouching.
+    if (auto* root3D = target->Get3D(false)) {
+        const std::uint32_t desiredBone = (vol.localZ >= 84.0f) ? 2u : 1u;
+        const char* boneName = (desiredBone == 2u) ? "NPC Spine2 [Spn2]" : "NPC Pelvis [Pelv]";
+        if (auto* bone = root3D->GetObjectByName(boneName)) {
+            const auto actorPos = target->GetPosition();
+            const float yaw = target->GetAngleZ();
+            const float s = std::sin(yaw);
+            const float c = std::cos(yaw);
+            // Inverse of shader's localPos = (rel.x*c - rel.y*s, rel.x*s + rel.y*c, rel.z)
+            const float hitWx = actorPos.x + (vol.localX * c + vol.localY * s);
+            const float hitWy = actorPos.y + (-vol.localX * s + vol.localY * c);
+            const float hitWz = actorPos.z + vol.localZ;
+
+            const float dx = hitWx - bone->world.translate.x;
+            const float dy = hitWy - bone->world.translate.y;
+            const float dz = hitWz - bone->world.translate.z;
+            const auto& m = bone->world.rotate.entry;
+            const float invScale = 1.0f / std::max(bone->world.scale, 1e-4f);
+
+            vol.boneType = desiredBone;
+            vol.boneLocalX = (m[0][0] * dx + m[1][0] * dy + m[2][0] * dz) * invScale;
+            vol.boneLocalY = (m[0][1] * dx + m[1][1] * dy + m[2][1] * dz) * invScale;
+            vol.boneLocalZ = (m[0][2] * dx + m[1][2] * dy + m[2][2] * dz) * invScale;
+        }
+    }
+
     return vol;
 }
 

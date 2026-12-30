@@ -56,6 +56,9 @@ void MaskRenderer::ApplyTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor, c
     }
 
     const auto& cfg = Config::GetSingleton().GetSettings();
+    if (!cfg.enabled) {
+        return;
+    }
     const auto idx = std::min<std::size_t>(state.stage, 4);
     const auto threshold = cfg.stageThresholds[idx];
 

@@ -276,24 +276,68 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
     {
         std::scoped_lock lock(_cpuMutex);
         if (active) {
+            RE::NiPoint3 actorPos{};
+            float actorYaw = 0.0f;
+            RE::NiAVObject* pelvisBone = nullptr;
+            RE::NiAVObject* spineBone = nullptr;
+
             if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-                const auto pos = player->GetPosition();
-                cb.actorWorldPosYaw[0] = pos.x;
-                cb.actorWorldPosYaw[1] = pos.y;
-                cb.actorWorldPosYaw[2] = pos.z;
-                cb.actorWorldPosYaw[3] = player->GetAngleZ();
+                actorPos = player->GetPosition();
+                actorYaw = player->GetAngleZ();
+                cb.actorWorldPosYaw[0] = actorPos.x;
+                cb.actorWorldPosYaw[1] = actorPos.y;
+                cb.actorWorldPosYaw[2] = actorPos.z;
+                cb.actorWorldPosYaw[3] = actorYaw;
+
+                if (auto* root3D = player->Get3D(false)) {
+                    pelvisBone = root3D->GetObjectByName("NPC Pelvis [Pelv]");
+                    spineBone = root3D->GetObjectByName("NPC Spine2 [Spn2]");
+                }
             }
+
+            const float sYaw = std::sin(actorYaw);
+            const float cYaw = std::cos(actorYaw);
 
             cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
             cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
             cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-            cb.minClipZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
+            float minZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
+            // Adjust Z-floor cutoff dynamically when crouching/jumping using live pelvis height (standing ~68 units)
+            if (pelvisBone && minZ > 0.5f) {
+                const float livePelvisRelZ = pelvisBone->world.translate.z - actorPos.z;
+                const float crouchOffset = std::clamp(livePelvisRelZ - 68.0f, -35.0f, 15.0f);
+                minZ = std::max(1.0f, minZ + crouchOffset);
+            }
+            cb.minClipZ = minZ;
 
             for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
                 const auto& v = _activeState.volumes[i];
-                cb.centerRadius[i][0] = v.localX;
-                cb.centerRadius[i][1] = v.localY;
-                cb.centerRadius[i][2] = v.localZ;
+                float lx = v.localX;
+                float ly = v.localY;
+                float lz = v.localZ;
+
+                // Reconstruct live animated center from Pelvis/Spine2 bone so holes stay locked during walk/sway/crouch
+                RE::NiAVObject* anchor = (v.boneType == 2u) ? spineBone : ((v.boneType == 1u) ? pelvisBone : nullptr);
+                if (anchor) {
+                    const auto& m = anchor->world.rotate.entry;
+                    const float sc = anchor->world.scale;
+                    const float bx = v.boneLocalX * sc;
+                    const float by = v.boneLocalY * sc;
+                    const float bz = v.boneLocalZ * sc;
+                    const float wx = anchor->world.translate.x + (m[0][0] * bx + m[0][1] * by + m[0][2] * bz);
+                    const float wy = anchor->world.translate.y + (m[1][0] * bx + m[1][1] * by + m[1][2] * bz);
+                    const float wz = anchor->world.translate.z + (m[2][0] * bx + m[2][1] * by + m[2][2] * bz);
+
+                    const float rx = wx - actorPos.x;
+                    const float ry = wy - actorPos.y;
+                    lx = rx * cYaw - ry * sYaw;
+                    ly = rx * sYaw + ry * cYaw;
+                    lz = wz - actorPos.z;
+                }
+
+                cb.centerRadius[i][0] = lx;
+                cb.centerRadius[i][1] = ly;
+                cb.centerRadius[i][2] = lz;
                 cb.centerRadius[i][3] = v.radius;
                 cb.params[i][0] = v.jaggedness;
                 cb.params[i][1] = v.patternId;

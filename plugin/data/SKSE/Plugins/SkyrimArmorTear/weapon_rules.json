@@ -29,6 +29,11 @@
     { "match": "claw",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.40 },
     { "match": "whip",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 },
     { "match": "spear",                "matchType": "name",    "pattern": "rip",   "damageMultiplier": 1.15 },
-    { "match": "halberd",              "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 }
+    { "match": "halberd",              "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 },
+    { "match": "카타나",               "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.45 },
+    { "match": "레이피어",             "matchType": "name",    "pattern": "slash", "damageMultiplier": 1.35 },
+    { "match": "클로",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.40 },
+    { "match": "채찍",                 "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 },
+    { "match": "할버드",               "matchType": "name",    "pattern": "tear",  "damageMultiplier": 1.25 }
   ]
 }

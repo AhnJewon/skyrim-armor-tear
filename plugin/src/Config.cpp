@@ -122,13 +122,9 @@ void Config::LoadWeaponRules(const std::filesystem::path& rulesDir) {
         return;
     }
 
-    // Load base weapon_rules.json first, then any drop-in addon files (weapon_rules_*.json)
-    std::vector<std::filesystem::path> files;
-    const auto baseFile = rulesDir / "weapon_rules.json";
-    if (std::filesystem::exists(baseFile)) {
-        files.push_back(baseFile);
-    }
-
+    // Load drop-in addon files (weapon_rules_*.json) sorted alphabetically FIRST so addons override base defaults,
+    // then load base weapon_rules.json LAST as fallback.
+    std::vector<std::filesystem::path> addonFiles;
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(rulesDir, ec)) {
         if (!entry.is_regular_file()) {
@@ -136,8 +132,17 @@ void Config::LoadWeaponRules(const std::filesystem::path& rulesDir) {
         }
         const auto fname = ToLowerAscii(entry.path().filename().string());
         if (fname.starts_with("weapon_rules_") && fname.ends_with(".json")) {
-            files.push_back(entry.path());
+            addonFiles.push_back(entry.path());
         }
+    }
+    std::sort(addonFiles.begin(), addonFiles.end(), [](const auto& a, const auto& b) {
+        return ToLowerAscii(a.filename().string()) < ToLowerAscii(b.filename().string());
+    });
+
+    std::vector<std::filesystem::path> files = std::move(addonFiles);
+    const auto baseFile = rulesDir / "weapon_rules.json";
+    if (std::filesystem::exists(baseFile)) {
+        files.push_back(baseFile);
     }
 
     auto parsePattern = [](std::string_view s) -> WeaponPatternFamily {
