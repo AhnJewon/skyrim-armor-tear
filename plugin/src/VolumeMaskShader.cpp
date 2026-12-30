@@ -278,8 +278,7 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
         if (active) {
             RE::NiPoint3 actorPos{};
             float actorYaw = 0.0f;
-            RE::NiAVObject* pelvisBone = nullptr;
-            RE::NiAVObject* spineBone = nullptr;
+            RE::NiAVObject* bones[5]{};  // 1=Pelvis, 2=Spine2, 3=Spine(Spn0), 4=Spine1(Spn1)
 
             if (auto* player = RE::PlayerCharacter::GetSingleton()) {
                 actorPos = player->GetPosition();
@@ -290,8 +289,10 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
                 cb.actorWorldPosYaw[3] = actorYaw;
 
                 if (auto* root3D = player->Get3D(false)) {
-                    pelvisBone = root3D->GetObjectByName("NPC Pelvis [Pelv]");
-                    spineBone = root3D->GetObjectByName("NPC Spine2 [Spn2]");
+                    bones[1] = root3D->GetObjectByName("NPC Pelvis [Pelv]");
+                    bones[2] = root3D->GetObjectByName("NPC Spine2 [Spn2]");
+                    bones[3] = root3D->GetObjectByName("NPC Spine [Spn0]");
+                    bones[4] = root3D->GetObjectByName("NPC Spine1 [Spn1]");
                 }
             }
 
@@ -303,8 +304,8 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
             cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
             float minZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
             // Adjust Z-floor cutoff dynamically when crouching/jumping using live pelvis height (standing ~68 units)
-            if (pelvisBone && minZ > 0.5f) {
-                const float livePelvisRelZ = pelvisBone->world.translate.z - actorPos.z;
+            if (bones[1] && minZ > 0.5f) {
+                const float livePelvisRelZ = bones[1]->world.translate.z - actorPos.z;
                 const float crouchOffset = std::clamp(livePelvisRelZ - 68.0f, -35.0f, 15.0f);
                 minZ = std::max(1.0f, minZ + crouchOffset);
             }
@@ -316,8 +317,8 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
                 float ly = v.localY;
                 float lz = v.localZ;
 
-                // Reconstruct live animated center from Pelvis/Spine2 bone so holes stay locked during walk/sway/crouch
-                RE::NiAVObject* anchor = (v.boneType == 2u) ? spineBone : ((v.boneType == 1u) ? pelvisBone : nullptr);
+                // Reconstruct live animated center from Pelvis/Spine0/Spine1/Spine2 bone
+                RE::NiAVObject* anchor = (v.boneType >= 1u && v.boneType <= 4u) ? bones[v.boneType] : nullptr;
                 if (anchor) {
                     const auto& m = anchor->world.rotate.entry;
                     const float sc = anchor->world.scale;
@@ -777,29 +778,54 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
 
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
     if (useActive) {
-        ctx->OMGetDepthStencilState(_savedLightDSS.ReleaseAndGetAddressOf(), &_savedLightStencilRef);
-        if (!_armorLightingDSS) {
-            D3D11_DEPTH_STENCIL_DESC desc{};
-            if (_savedLightDSS) {
-                _savedLightDSS->GetDesc(&desc);
-            } else {
-                desc.DepthEnable = TRUE;
-                desc.StencilEnable = FALSE;
+        // Never override DepthStencilState on alpha-blended meshes (fishnet, sheer stockings, lace)
+        // or they will write opaque depth and turn black! Only bind CB13 so they stay translucent and tearable.
+        bool isAlphaBlended = false;
+        if (auto* prop = pass->geometry->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].get()) {
+            if (auto* alphaProp = netimmerse_cast<RE::NiAlphaProperty*>(prop)) {
+                isAlphaBlended = alphaProp->GetAlphaBlending();
             }
-            desc.DepthEnable = TRUE;
-            desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-            desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-            device->CreateDepthStencilState(&desc, _armorLightingDSS.GetAddressOf());
         }
-        if (_armorLightingDSS) {
-            ctx->OMSetDepthStencilState(_armorLightingDSS.Get(), _savedLightStencilRef);
-            _lightDepthOverridden = true;
+        if (!isAlphaBlended) {
+            Microsoft::WRL::ComPtr<ID3D11BlendState> curBlend;
+            FLOAT blendFactor[4]{};
+            UINT sampleMask = 0;
+            ctx->OMGetBlendState(curBlend.GetAddressOf(), blendFactor, &sampleMask);
+            if (curBlend) {
+                D3D11_BLEND_DESC bdesc{};
+                curBlend->GetDesc(&bdesc);
+                if (bdesc.RenderTarget[0].BlendEnable) {
+                    isAlphaBlended = true;
+                }
+            }
+        }
+
+        if (!isAlphaBlended) {
+            ctx->OMGetDepthStencilState(_savedLightDSS.ReleaseAndGetAddressOf(), &_savedLightStencilRef);
+            if (!_armorLightingDSS) {
+                D3D11_DEPTH_STENCIL_DESC desc{};
+                if (_savedLightDSS) {
+                    _savedLightDSS->GetDesc(&desc);
+                } else {
+                    desc.DepthEnable = TRUE;
+                    desc.StencilEnable = FALSE;
+                }
+                desc.DepthEnable = TRUE;
+                desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+                desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+                device->CreateDepthStencilState(&desc, _armorLightingDSS.GetAddressOf());
+            }
+            if (_armorLightingDSS) {
+                ctx->OMSetDepthStencilState(_armorLightingDSS.Get(), _savedLightStencilRef);
+                _lightDepthOverridden = true;
+            }
         }
 
         if (!_loggedFirstArmorBind) {
             _loggedFirstArmorBind = true;
             const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
-            logs::info("First player armor draw bound to active CB13 + LESS_EQUAL depth: '{}' (tid={}).", geomName, GetCurrentThreadId());
+            logs::info("First player armor draw bound to active CB13 (blended={}): '{}' (tid={}).",
+                       isAlphaBlended, geomName, GetCurrentThreadId());
         }
     }
 
