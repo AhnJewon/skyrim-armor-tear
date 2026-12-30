@@ -177,8 +177,19 @@ bool VolumeMaskShader::Invert4x4(const float m[4][4], float out[4][4]) {
 
 void VolumeMaskShader::HookedLightingSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags) {
     _origLightingSetup(self, pass, flags);
-    if (pass && Config::GetSingleton().GetSettings().enableVolumeShader) {
-        GetSingleton().OnLightingSetupGeometry(pass);
+    if (pass) {
+        if (Config::GetSingleton().GetSettings().enableVolumeShader) {
+            GetSingleton().OnLightingSetupGeometry(pass);
+        } else {
+            auto& s = GetSingleton();
+            if (s._boundCB13 != nullptr && s._boundCB13 != s._emptyBuffer.Get()) {
+                if (auto* r = RE::BSRenderManager::GetSingleton()) {
+                    if (auto* ctx = reinterpret_cast<ID3D11DeviceContext*>(r->GetRuntimeData().context)) {
+                        s.BindCB13IfNeeded(ctx, s._emptyBuffer.Get());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -276,7 +287,7 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
             cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
             cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
             cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-            cb.minClipZ = cfg.minTearHeightZ;
+            cb.minClipZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
 
             for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
                 const auto& v = _activeState.volumes[i];
@@ -515,9 +526,11 @@ void VolumeMaskShader::RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw)
             ? (1.0 - static_cast<double>(_perfCB13Binds) / static_cast<double>(_perfTotalHooks)) * 100.0
             : 100.0;
 
-        logs::info("[Perf {:.1f}s] active={}, hooks={:.0f}/s, armorDraws={:.0f}/s, cb13Binds={:.0f}/s ({:.1f}% skipped), gpuUploads={:.1f}/s, cpu={:.3f} ms/s ({:.2f} us/frame@60fps)",
-                   elapsedSec, _hasActiveState.load(std::memory_order_relaxed),
-                   hooksPerSec, armorPerSec, bindsPerSec, skipPct, uploadsPerSec, msPerSec, usPerFrame60);
+        if (Config::GetSingleton().GetSettings().logPerfStats) {
+            logs::info("[Perf {:.1f}s] active={}, hooks={:.0f}/s, armorDraws={:.0f}/s, cb13Binds={:.0f}/s ({:.1f}% skipped), gpuUploads={:.1f}/s, cpu={:.3f} ms/s ({:.2f} us/frame@60fps)",
+                       elapsedSec, _hasActiveState.load(std::memory_order_relaxed),
+                       hooksPerSec, armorPerSec, bindsPerSec, skipPct, uploadsPerSec, msPerSec, usPerFrame60);
+        }
 
         _perfWindowStartQpc = now.QuadPart;
         _perfAccumTicks = 0;
@@ -560,6 +573,8 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
             ctx->Unmap(_activeBuffer.Get(), 0);
             ++_perfGpuUploads;
+        } else {
+            _cbDirty.store(true, std::memory_order_release);
         }
     }
 
@@ -711,6 +726,8 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
                            localCopy.actorWorldPosYaw[0], localCopy.actorWorldPosYaw[1],
                            localCopy.actorWorldPosYaw[2], localCopy.actorWorldPosYaw[3]);
             }
+        } else {
+            _cbDirty.store(true, std::memory_order_release);
         }
     }
 

@@ -127,9 +127,18 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
         return;
     }
 
-    const auto count = static_cast<std::uint32_t>(mgr._states.size());
-    intfc->WriteRecordData(count);
+    // Skip temporary dynamically-spawned NPCs (0xFFxxxxxx) to prevent cosave bloat
+    std::uint32_t savedCount = 0;
     for (const auto& [key, state] : mgr._states) {
+        if ((key.actorFormID >> 24) != 0xFFu) {
+            ++savedCount;
+        }
+    }
+    intfc->WriteRecordData(savedCount);
+    for (const auto& [key, state] : mgr._states) {
+        if ((key.actorFormID >> 24) == 0xFFu) {
+            continue;
+        }
         intfc->WriteRecordData(key.actorFormID);
         intfc->WriteRecordData(key.armorFormID);
         intfc->WriteRecordData(state.durability);
@@ -145,7 +154,7 @@ void DamageStateManager::OnSave(SKSE::SerializationInterface* intfc) {
             intfc->WriteRecordData(state.volumes[v]);
         }
     }
-    logs::info("Saved {} armor tear states (v4 with lock + 3D pattern volumes) to cosave.", count);
+    logs::info("Saved {} armor tear states (v4 with lock + 3D pattern volumes) to cosave.", savedCount);
 }
 
 void DamageStateManager::OnLoad(SKSE::SerializationInterface* intfc) {

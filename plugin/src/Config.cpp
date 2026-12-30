@@ -46,6 +46,7 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.repairOnUnequip = ini.GetBoolValue("General", "bRepairOnUnequip", _settings.repairOnUnequip);
     _settings.globalLock = ini.GetBoolValue("General", "bLockAllTears", _settings.globalLock);
     _settings.showNotifications = ini.GetBoolValue("General", "bShowNotifications", _settings.showNotifications);
+    _settings.logPerfStats = ini.GetBoolValue("General", "bLogPerfStats", _settings.logPerfStats);
 
     _settings.lockHotkey = static_cast<std::uint32_t>(ini.GetLongValue("Hotkeys", "iLockHotkey", _settings.lockHotkey));
     _settings.repairHotkey = static_cast<std::uint32_t>(ini.GetLongValue("Hotkeys", "iRepairHotkey", _settings.repairHotkey));

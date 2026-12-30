@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "DamageState.h"
 #include "MaskRenderer.h"
+#include "VolumeMaskShader.h"
 
 namespace ArmorTear {
 
@@ -31,6 +32,18 @@ RE::BSEventNotifyControl InputHandler::ProcessEvent(
     RE::BSTEventSource<RE::MenuOpenCloseEvent>*) {
     if (event && !event->opening && event->menuName == RE::JournalMenu::MENU_NAME) {
         Config::GetSingleton().Load();
+        const auto& cfg = Config::GetSingleton().GetSettings();
+        if (!cfg.enabled || !cfg.enableVolumeShader) {
+            VolumeMaskShader::GetSingleton().ClearBinding();
+        } else if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            if (auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) {
+                if (auto st = DamageStateManager::GetSingleton().GetState(player->GetFormID(), bodyArmor->GetFormID())) {
+                    if (!st->volumes.empty()) {
+                        MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
+                    }
+                }
+            }
+        }
         logs::debug("Hot-reloaded settings after JournalMenu/MCM close.");
     }
     return RE::BSEventNotifyControl::kContinue;

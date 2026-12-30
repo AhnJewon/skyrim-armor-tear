@@ -132,7 +132,7 @@ TearVolume ComputeHitVolume(const RE::TESHitEvent* event, RE::Actor* target, flo
                 familyBase = isPower ? 3u : 0u;
                 baseJagged = isPower ? 0.78f : 0.22f;
             } else if (wtype == RE::WEAPON_TYPE::kOneHandAxe ||
-                       wtype == RE::WEAPON_TYPE::kTwoHandAxe ||
+                       (wtype == RE::WEAPON_TYPE::kTwoHandAxe && !weap->HasKeywordString("WeapTypeWarhammer")) ||
                        wtype == RE::WEAPON_TYPE::kHandToHandMelee) {
                 familyBase = 3u;
                 baseJagged = 0.82f;
@@ -181,14 +181,15 @@ float HitTracker::ComputeTearDamage(const RE::TESHitEvent* event) {
     if (auto* srcForm = RE::TESForm::LookupByID(event->source)) {
         if (auto* weap = srcForm->As<RE::TESObjectWEAP>()) {
             const auto type = weap->GetWeaponType();
-            if (type == RE::WEAPON_TYPE::kOneHandSword ||
+            const bool isWarhammer = (type == RE::WEAPON_TYPE::kTwoHandAxe) && weap->HasKeywordString("WeapTypeWarhammer");
+            if (isWarhammer || type == RE::WEAPON_TYPE::kOneHandMace) {
+                mult = cfg.bluntMultiplier;
+            } else if (type == RE::WEAPON_TYPE::kOneHandSword ||
                 type == RE::WEAPON_TYPE::kOneHandDagger ||
                 type == RE::WEAPON_TYPE::kOneHandAxe ||
                 type == RE::WEAPON_TYPE::kTwoHandSword ||
                 type == RE::WEAPON_TYPE::kTwoHandAxe) {
                 mult = cfg.slashMultiplier;
-            } else if (type == RE::WEAPON_TYPE::kOneHandMace) {
-                mult = cfg.bluntMultiplier;
             }
             base = std::max(cfg.minHitDamage, static_cast<float>(weap->GetAttackDamage()) * 0.45f);
         } else if (srcForm->As<RE::SpellItem>() || srcForm->As<RE::EnchantmentItem>()) {
@@ -287,6 +288,11 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
     auto* actor = event->actor->As<RE::Actor>();
     auto* armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(event->baseObject);
     if (!actor || !armor) {
+        return RE::BSEventNotifyControl::kContinue;
+    }
+
+    // Only act on Body-slot armor equip/unequip so unequipping gloves/boots/helmet never wipes body tears
+    if (!armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) {
         return RE::BSEventNotifyControl::kContinue;
     }
 
