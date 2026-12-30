@@ -134,7 +134,7 @@ class PatcherTests(unittest.TestCase):
         self.assertTrue(callable(gui.launch_gui))
 
     def test_phase2_nif_patcher_plan_and_offset(self) -> None:
-        from armor_tear_patcher.nif_patcher import _apply_negative_normal_offset, patch_nif_file
+        from armor_tear_patcher.nif_patcher import _apply_negative_normal_offset, has_sibling_tri_morph, patch_nif_file
 
         shifted = _apply_negative_normal_offset([(1.0, 2.0, 3.0)], [(0.0, 0.0, 2.0)], -0.5)
         self.assertAlmostEqual(shifted[0][0], 1.0)
@@ -142,10 +142,21 @@ class PatcherTests(unittest.TestCase):
         self.assertAlmostEqual(shifted[0][2], 2.5)
 
         with tempfile.TemporaryDirectory() as td:
-            src = Path(td) / "armor.nif"
+            src = Path(td) / "armor_1.nif"
             src.write_bytes(_build_minimal_sse_nif(["NiNode", "BSTriShape", "BSLightingShaderProperty"]))
-            res = patch_nif_file(src, Path(td) / "out" / "armor.nif", dry_run=True)
+            self.assertFalse(has_sibling_tri_morph(src))
+
+            # Add sibling BodySlide/OBody .tri morph file
+            (Path(td) / "armor.tri").write_bytes(b"FRTRI003")
+            self.assertTrue(has_sibling_tri_morph(src))
+
+            ref_body = Path(td) / "femalebody_1.nif"
+            ref_body.write_bytes(_build_minimal_sse_nif(["NiNode", "BSTriShape"]))
+
+            res = patch_nif_file(src, Path(td) / "out" / "armor_1.nif", reference_body_nif=ref_body, dry_run=True)
             self.assertEqual(res.error, "")
+            self.assertTrue(res.obody_morph_detected)
+            self.assertFalse(res.body_replaced)
             self.assertIn(res.backend, {"pynifly", "plan_only"})
 
     def test_phase3_cs_shader_patch_and_rollback(self) -> None:

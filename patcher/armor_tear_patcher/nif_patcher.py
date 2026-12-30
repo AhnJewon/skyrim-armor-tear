@@ -51,9 +51,21 @@ class NifPatchResult:
     sheer_preserved: int = 0
     skin_shapes_skipped: int = 0
     body_replaced: bool = False
+    obody_morph_detected: bool = False
     modified: bool = False
     error: str = ""
     notes: list[str] = field(default_factory=list)
+
+
+def has_sibling_tri_morph(nif_path: Path) -> bool:
+    """Return True if a BodySlide/OBody .tri morph file exists next to this .nif."""
+    stem = nif_path.stem
+    parent = nif_path.parent
+    candidates = [parent / f"{stem}.tri"]
+    # BodySlide emits outfit.tri for outfit_0.nif / outfit_1.nif
+    if stem.endswith("_0") or stem.endswith("_1"):
+        candidates.append(parent / f"{stem[:-2]}.tri")
+    return any(p.is_file() for p in candidates)
 
 
 def is_pynifly_available() -> bool:
@@ -93,6 +105,7 @@ def patch_nif_file(
     output_nif: Path,
     reference_body_nif: Path | None = None,
     body_normal_offset: float = -0.05,
+    obody_safe: bool = True,
     dry_run: bool = False,
     snapshot: SnapshotSession | None = None,
 ) -> NifPatchResult:
@@ -100,8 +113,10 @@ def patch_nif_file(
 
     - Preserves existing alpha-blended (sheer/stocking) shapes.
     - Injects NiAlphaProperty cutout (flags=4844, threshold=128) on non-skin armor shapes.
-    - Optionally replaces partial/zapped body shape with a reference full-body mesh
-      and applies negative normal offset to prevent idle clipping.
+    - Optionally injects/replaces inner skin body shape (including 0-skin vanilla plate armor)
+      using a reference full-body mesh with negative normal offset to prevent idle clipping.
+    - When obody_safe=True (default), skips raw .nif body replacement if a sibling .tri morph
+      file is present (OBody NG outfits should use OSP Zap-disable + BodySlide Build Morphs).
     """
     info = inspect_nif(nif_path)
     if not info.is_valid_nif or not info.is_sse:
@@ -112,17 +127,22 @@ def patch_nif_file(
             error=info.error or "Not an SSE/AE .nif file",
         )
 
+    has_tri = has_sibling_tri_morph(nif_path)
+
     if not is_pynifly_available():
         res = NifPatchResult(
             source_nif=str(nif_path),
             output_nif=str(output_nif),
             backend="plan_only",
+            obody_morph_detected=has_tri,
             modified=False,
         )
         if info.needs_alpha_patch:
             res.notes.append("Needs NiAlphaProperty injection (install PyNifly to execute binary .nif patch).")
         elif info.has_alpha_property:
             res.notes.append("Already contains NiAlphaProperty.")
+        if reference_body_nif is not None and has_tri and obody_safe:
+            res.notes.append("OBody .tri morph detected: skipping raw .nif body injection; use OSP Zap-disable + BodySlide Build Morphs.")
         return res
 
     # Full PyNifly binary patching path
@@ -132,6 +152,7 @@ def patch_nif_file(
         source_nif=str(nif_path),
         output_nif=str(output_nif),
         backend="pynifly",
+        obody_morph_detected=has_tri,
     )
 
     try:
@@ -167,24 +188,30 @@ def patch_nif_file(
             res.alpha_injected += 1
             res.modified = True
 
-        # Optional full-body replacement for non-full-body standalone .nif files
-        if reference_body_nif is not None and reference_body_nif.is_file() and skin_shapes:
-            ref_nif = pynifly.NifFile(str(reference_body_nif))
-            ref_body = next((s for s in ref_nif.shapes if _is_likely_skin_shape(s.name)), None)
-            if ref_body is not None and hasattr(nif, "createShapeFromData"):
-                for old_skin in skin_shapes:
-                    if hasattr(nif, "remove_shape"):
-                        nif.remove_shape(old_skin)
-                verts = _apply_negative_normal_offset(list(ref_body.verts), list(ref_body.normals), body_normal_offset)
-                nif.createShapeFromData(
-                    ref_body.name,
-                    verts,
-                    list(ref_body.tris),
-                    list(ref_body.uvs),
-                    list(ref_body.normals),
+        # Optional full-body injection/replacement for standalone .nif files (including 0-skin vanilla armor)
+        if reference_body_nif is not None and reference_body_nif.is_file():
+            if has_tri and obody_safe:
+                res.notes.append(
+                    "OBody .tri morph detected: skipped raw .nif body injection to avoid preset desync; "
+                    "use OSP Zap-disable + BodySlide Build Morphs instead."
                 )
-                res.body_replaced = True
-                res.modified = True
+            else:
+                ref_nif = pynifly.NifFile(str(reference_body_nif))
+                ref_body = next((s for s in ref_nif.shapes if _is_likely_skin_shape(s.name)), None)
+                if ref_body is not None and hasattr(nif, "createShapeFromData"):
+                    for old_skin in skin_shapes:
+                        if hasattr(nif, "remove_shape"):
+                            nif.remove_shape(old_skin)
+                    verts = _apply_negative_normal_offset(list(ref_body.verts), list(ref_body.normals), body_normal_offset)
+                    nif.createShapeFromData(
+                        ref_body.name,
+                        verts,
+                        list(ref_body.tris),
+                        list(ref_body.uvs),
+                        list(ref_body.normals),
+                    )
+                    res.body_replaced = True
+                    res.modified = True
 
         if res.modified and not dry_run:
             output_nif.parent.mkdir(parents=True, exist_ok=True)
