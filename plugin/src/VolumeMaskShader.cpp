@@ -254,15 +254,17 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
     float invMat[4][4]{};
     bool invOk = false;
 
-    if (_hasActiveState.load(std::memory_order_relaxed)) {
+    const bool active = _hasActiveState.load(std::memory_order_relaxed);
+    if (active && _needsInvMat.load(std::memory_order_relaxed)) {
         if (auto* cam = RE::Main::WorldRootCamera()) {
             invOk = Invert4x4(cam->GetRuntimeData().worldToCam, invMat);
         }
     }
 
+    bool changed = false;
     {
         std::scoped_lock lock(_cpuMutex);
-        if (_hasActiveState.load(std::memory_order_relaxed)) {
+        if (active) {
             if (auto* player = RE::PlayerCharacter::GetSingleton()) {
                 const auto pos = player->GetPosition();
                 cb.actorWorldPosYaw[0] = pos.x;
@@ -288,13 +290,18 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
                 cb.params[i][3] = v.slashAngle;
             }
         }
-        _stagedCB = cb;
+        if (std::memcmp(&_stagedCB, &cb, sizeof(cb)) != 0) {
+            _stagedCB = cb;
+            changed = true;
+        }
         if (invOk) {
             std::memcpy(_stagedInvWorldToClip, invMat, sizeof(invMat));
             _hasValidInvMat = true;
         }
     }
-    _cbDirty.store(true, std::memory_order_release);
+    if (changed) {
+        _cbDirty.store(true, std::memory_order_release);
+    }
 }
 
 void VolumeMaskShader::SetActiveState(const TearState& state) {
@@ -464,10 +471,76 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
     return cfg.tearBody;
 }
 
+void VolumeMaskShader::BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired) {
+    if (_boundCB13 != desired) {
+        ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &desired);
+        _boundCB13 = desired;
+        ++_perfCB13Binds;
+    }
+}
+
+void VolumeMaskShader::RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw) {
+    _perfAccumTicks += qpcTicks;
+    ++_perfTotalHooks;
+    if (isArmorDraw) {
+        ++_perfArmorDraws;
+    }
+
+    if (_perfQpcFreq == 0) {
+        LARGE_INTEGER freq{}, now{};
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&now);
+        _perfQpcFreq = freq.QuadPart > 0 ? freq.QuadPart : 1;
+        _perfWindowStartQpc = now.QuadPart;
+        return;
+    }
+
+    // Check window expiry only every 1024 hook calls to keep profiler cost negligible
+    if ((_perfTotalHooks & 1023u) != 0) {
+        return;
+    }
+
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const double elapsedSec = static_cast<double>(now.QuadPart - _perfWindowStartQpc) / static_cast<double>(_perfQpcFreq);
+    if (elapsedSec >= 10.0) {
+        const double totalMs = (static_cast<double>(_perfAccumTicks) * 1000.0) / static_cast<double>(_perfQpcFreq);
+        const double msPerSec = totalMs / elapsedSec;
+        const double usPerFrame60 = (msPerSec * 1000.0) / 60.0;
+        const double hooksPerSec = static_cast<double>(_perfTotalHooks) / elapsedSec;
+        const double armorPerSec = static_cast<double>(_perfArmorDraws) / elapsedSec;
+        const double bindsPerSec = static_cast<double>(_perfCB13Binds) / elapsedSec;
+        const double uploadsPerSec = static_cast<double>(_perfGpuUploads) / elapsedSec;
+        const double skipPct = _perfTotalHooks > 0
+            ? (1.0 - static_cast<double>(_perfCB13Binds) / static_cast<double>(_perfTotalHooks)) * 100.0
+            : 100.0;
+
+        logs::info("[Perf {:.1f}s] active={}, hooks={:.0f}/s, armorDraws={:.0f}/s, cb13Binds={:.0f}/s ({:.1f}% skipped), gpuUploads={:.1f}/s, cpu={:.3f} ms/s ({:.2f} us/frame@60fps)",
+                   elapsedSec, _hasActiveState.load(std::memory_order_relaxed),
+                   hooksPerSec, armorPerSec, bindsPerSec, skipPct, uploadsPerSec, msPerSec, usPerFrame60);
+
+        _perfWindowStartQpc = now.QuadPart;
+        _perfAccumTicks = 0;
+        _perfTotalHooks = 0;
+        _perfArmorDraws = 0;
+        _perfCB13Binds = 0;
+        _perfGpuUploads = 0;
+    }
+}
+
 void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     if (!pass) {
         return;
     }
+
+    const bool active = _hasActiveState.load(std::memory_order_relaxed);
+    if (!active && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
+        RecordPerfSample(0, false);
+        return;
+    }
+
+    LARGE_INTEGER t0{}, t1{};
+    QueryPerformanceCounter(&t0);
 
     auto* renderer = RE::BSRenderManager::GetSingleton();
     auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
@@ -476,7 +549,6 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    const bool active = _hasActiveState.load(std::memory_order_relaxed);
     if (active && _cbDirty.exchange(false, std::memory_order_acq_rel)) {
         ArmorTearVolumeCBData localCopy{};
         {
@@ -487,17 +559,37 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
             ctx->Unmap(_activeBuffer.Get(), 0);
+            ++_perfGpuUploads;
         }
     }
 
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
 
-    // Always bind CB13 so patched Utility.hlsl RENDER_DEPTH PS gets active tear volumes
-    // for player armor and zeroed CB13 for all other meshes (never clobbering b12!).
-    ID3D11Buffer* cb13 = useActive ? _activeBuffer.Get() : _emptyBuffer.Get();
-    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &cb13);
+    // State-tracked CB13 bind: skips redundant PSSetConstantBuffers on thousands of non-armor draws
+    BindCB13IfNeeded(ctx, useActive ? _activeBuffer.Get() : _emptyBuffer.Get());
 
     if (!useActive) {
+        QueryPerformanceCounter(&t1);
+        RecordPerfSample(t1.QuadPart - t0.QuadPart, false);
+        return;
+    }
+
+    ctx->PSGetShader(_savedUtilPS.ReleaseAndGetAddressOf(), nullptr, nullptr);
+    const bool hasExistingPS = (_savedUtilPS != nullptr);
+
+    if (hasExistingPS) {
+        // Patched Utility.hlsl PS is already bound (RENDER_DEPTH / ALPHA_TEST) and reads CB13 directly.
+        _savedUtilPS.Reset();
+        if (!_loggedFirstUtilCB13) {
+            _loggedFirstUtilCB13 = true;
+            D3D11_VIEWPORT vp{};
+            UINT numVP = 1;
+            ctx->RSGetViewports(&numVP, &vp);
+            logs::info("Bound CB13 to existing Utility.hlsl PS on player armor (passEnum=0x{:X}, vp={}x{}, tid={}).",
+                       pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
+        }
+        QueryPerformanceCounter(&t1);
+        RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
         return;
     }
 
@@ -506,32 +598,20 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     ctx->RSGetViewports(&numVP, &vp);
     const bool isSquareOrInvalid = (numVP == 0 || vp.Width < 64.0f || vp.Height < 64.0f || std::fabs(vp.Width - vp.Height) < 2.0f);
 
-    ctx->PSGetShader(_savedUtilPS.ReleaseAndGetAddressOf(), nullptr, nullptr);
-    const bool hasExistingPS = (_savedUtilPS != nullptr);
-
-    if (hasExistingPS) {
-        // Patched Utility.hlsl PS is already bound (e.g. RENDER_DEPTH / ALPHA_TEST) and reads CB13 directly.
-        // Do NOT replace PS or b12 (PerFrame).
-        _savedUtilPS.Reset();
-        if (!_loggedFirstUtilCB13) {
-            _loggedFirstUtilCB13 = true;
-            logs::info("Bound CB13 to existing Utility.hlsl PS on player armor (passEnum=0x{:X}, vp={}x{}, tid={}).",
-                       pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
-        }
-        return;
-    }
-
     if (isSquareOrInvalid) {
         if (!_loggedFirstUtilSkip) {
             _loggedFirstUtilSkip = true;
             logs::info("Skipped null-PS depth override on square/shadow viewport (passEnum=0x{:X}, vp={}x{}, numVP={}).",
                        pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), numVP);
         }
+        QueryPerformanceCounter(&t1);
+        RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
         return;
     }
 
-    // Fallback for hardware depth-only opaque prepass (PS == nullptr) on camera viewport:
-    // bind our SV_Position-only ArmorTearDepthPS + b12 + b13.
+    // Lazily enable worldToCam inversion only if null-PS depth path is ever hit
+    _needsInvMat.store(true, std::memory_order_relaxed);
+
     DepthTearCBData depthData{};
     ArmorTearVolumeCBData volCopy{};
     bool matOk = false;
@@ -544,6 +624,8 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         volCopy = _stagedCB;
     }
     if (!matOk || volCopy.volumeCount == 0) {
+        QueryPerformanceCounter(&t1);
+        RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
         return;
     }
 
@@ -569,6 +651,8 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         logs::info("Bound ArmorTearDepthPS fallback on null-PS camera depth prepass (passEnum=0x{:X}, vp={}x{}, tid={}).",
                    pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
     }
+    QueryPerformanceCounter(&t1);
+    RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
 }
 
 void VolumeMaskShader::OnUtilityRestoreGeometry() {
@@ -592,6 +676,15 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         logs::info("HookedLightingSetupGeometry first call on render thread (tid={}).", GetCurrentThreadId());
     }
 
+    const bool active = _hasActiveState.load(std::memory_order_relaxed);
+    if (!active && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
+        RecordPerfSample(0, false);
+        return;
+    }
+
+    LARGE_INTEGER t0{}, t1{};
+    QueryPerformanceCounter(&t0);
+
     auto* renderer = RE::BSRenderManager::GetSingleton();
     auto* device = renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
     auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr;
@@ -599,7 +692,6 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    const bool active = _hasActiveState.load(std::memory_order_relaxed);
     if (active && _cbDirty.exchange(false, std::memory_order_acq_rel)) {
         ArmorTearVolumeCBData localCopy{};
         {
@@ -610,6 +702,7 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
             ctx->Unmap(_activeBuffer.Get(), 0);
+            ++_perfGpuUploads;
 
             if (!_loggedFirstUpload && localCopy.volumeCount > 0) {
                 _loggedFirstUpload = true;
@@ -649,8 +742,10 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         }
     }
 
-    ID3D11Buffer* buf = useActive ? _activeBuffer.Get() : _emptyBuffer.Get();
-    ctx->PSSetConstantBuffers(kConstantBufferSlot, 1, &buf);
+    BindCB13IfNeeded(ctx, useActive ? _activeBuffer.Get() : _emptyBuffer.Get());
+
+    QueryPerformanceCounter(&t1);
+    RecordPerfSample(t1.QuadPart - t0.QuadPart, useActive);
 }
 
 void VolumeMaskShader::OnLightingRestoreGeometry() {

@@ -62,6 +62,8 @@ private:
     void StageCPUDataFromGameThread();
     void EnsureTickerStarted();
     bool EnsureRenderResources(ID3D11Device* device);
+    void BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired);
+    void RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw);
     static bool Invert4x4(const float m[4][4], float out[4][4]);
     static bool IsPlayerArmorGeometry(RE::BSGeometry* geom);
 
@@ -85,6 +87,7 @@ private:
     std::atomic<bool> _hasActiveState{ false };
     std::atomic<bool> _taskPending{ false };
     std::atomic<bool> _cbDirty{ true };
+    std::atomic<bool> _needsInvMat{ false };
 
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
     Microsoft::WRL::ComPtr<ID3D11Buffer> _activeBuffer;
@@ -92,6 +95,16 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> _depthCB;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _depthTearPS;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _armorLightingDSS;
+
+    // Render-thread state-tracking cache & lightweight QPC profiler
+    ID3D11Buffer* _boundCB13 = nullptr;
+    std::int64_t _perfWindowStartQpc = 0;
+    std::int64_t _perfQpcFreq = 0;
+    std::int64_t _perfAccumTicks = 0;
+    std::uint64_t _perfTotalHooks = 0;
+    std::uint64_t _perfArmorDraws = 0;
+    std::uint64_t _perfCB13Binds = 0;
+    std::uint64_t _perfGpuUploads = 0;
 
     // Per-draw saved state (render thread only)
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _savedUtilPS;
