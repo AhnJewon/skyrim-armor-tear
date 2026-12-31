@@ -13,7 +13,7 @@
     {
       "id": "bEnabled:General",
       "text": "$SkyrimArmorTear_Enabled",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_EnabledHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -22,7 +22,7 @@
     {
       "id": "bPlayerOnly:General",
       "text": "$SkyrimArmorTear_PlayerOnly",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_PlayerOnlyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -31,7 +31,7 @@
     {
       "id": "bLockAllTears:General",
       "text": "$SkyrimArmorTear_LockAll",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_LockAllHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -40,7 +40,7 @@
     {
       "id": "bRepairOnUnequip:General",
       "text": "$SkyrimArmorTear_RepairUnequip",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_RepairUnequipHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -49,7 +49,7 @@
     {
       "id": "bShowNotifications:General",
       "text": "$SkyrimArmorTear_Notifications",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_NotificationsHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -198,7 +198,7 @@
     {
       "id": "bTearBody:Slots",
       "text": "$SkyrimArmorTear_TearBody",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_TearBodyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -207,7 +207,7 @@
     {
       "id": "bTearHands:Slots",
       "text": "$SkyrimArmorTear_TearHands",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_TearHandsHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -216,7 +216,7 @@
     {
       "id": "bTearFeet:Slots",
       "text": "$SkyrimArmorTear_TearFeet",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_TearFeetHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -225,7 +225,7 @@
     {
       "id": "bTearHead:Slots",
       "text": "$SkyrimArmorTear_TearHead",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_TearHeadHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -238,7 +238,7 @@
     {
       "id": "bAllowCloth:Materials",
       "text": "$SkyrimArmorTear_AllowCloth",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_AllowClothHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -259,7 +259,7 @@
     {
       "id": "bAllowLightArmor:Materials",
       "text": "$SkyrimArmorTear_AllowLight",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_AllowLightHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -280,7 +280,7 @@
     {
       "id": "bAllowHeavyArmor:Materials",
       "text": "$SkyrimArmorTear_AllowHeavy",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_AllowHeavyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -305,7 +305,7 @@
     {
       "id": "bEnableExposure:Exposure",
       "text": "$SkyrimArmorTear_EnableExposure",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_EnableExposureHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -326,7 +326,7 @@
     {
       "id": "bZoneExposureBoost:Exposure",
       "text": "$SkyrimArmorTear_ZoneExposureBoost",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_ZoneExposureBoostHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -348,7 +348,7 @@
     {
       "id": "bSyncSexLabApproach:Exposure",
       "text": "$SkyrimArmorTear_SyncSLApproach",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_SyncSLApproachHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -361,7 +361,7 @@
     {
       "id": "bNpcFemaleOnly:NPC",
       "text": "$SkyrimArmorTear_NpcFemaleOnly",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_NpcFemaleOnlyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
@@ -370,7 +370,7 @@
     {
       "id": "bNpcFollowersOnly:NPC",
       "text": "$SkyrimArmorTear_NpcFollowersOnly",
-      "type": "switcher",
+      "type": "toggle",
       "help": "$SkyrimArmorTear_NpcFollowersOnlyHelp",
       "valueOptions": {
         "sourceType": "ModSettingBool"
