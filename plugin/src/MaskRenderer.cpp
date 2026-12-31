@@ -25,11 +25,8 @@ void MaskRenderer::ApplyTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor, c
         if (!act) {
             return;
         }
-        // Upload 3D local tear volumes (CB13) for Community Shaders Lighting.hlsl & Utility.hlsl.
-        // Legacy NiAlphaProperty threshold modulation was removed because it eroded un-torn alpha-tested fishnets.
-        if (act->IsPlayerRef()) {
-            VolumeMaskShader::GetSingleton().SetActiveState(state);
-        }
+        // Upload 3D local tear volumes (CB13) into the multi-actor pool for Player + NPCs.
+        VolumeMaskShader::GetSingleton().SetActorState(act->GetFormID(), state);
     });
 }
 
@@ -39,13 +36,7 @@ void MaskRenderer::ResetTearVisual(RE::Actor* actor, RE::TESObjectARMO* armor) {
     }
 
     SKSE::GetTaskInterface()->AddTask([actorID = actor->GetFormID()]() {
-        auto* act = RE::TESForm::LookupByID<RE::Actor>(actorID);
-        if (!act) {
-            return;
-        }
-        if (act->IsPlayerRef()) {
-            VolumeMaskShader::GetSingleton().ClearBinding();
-        }
+        VolumeMaskShader::GetSingleton().ClearActorBinding(actorID);
     });
 }
 

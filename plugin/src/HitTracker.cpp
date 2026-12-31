@@ -286,8 +286,19 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
     if (!targetActor) {
         return RE::BSEventNotifyControl::kContinue;
     }
-    if (cfg.playerOnly && !targetActor->IsPlayerRef()) {
-        return RE::BSEventNotifyControl::kContinue;
+    if (!targetActor->IsPlayerRef()) {
+        if (cfg.playerOnly) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        if (!targetActor->HasKeywordString("ActorTypeNPC") || targetActor->IsChild()) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        if (cfg.npcFemaleOnly && (!targetActor->GetActorBase() || !targetActor->GetActorBase()->IsFemale())) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        if (cfg.npcFollowersOnly && !targetActor->IsPlayerTeammate()) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
     }
 
     auto* bodyArmor = targetActor->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
@@ -323,7 +334,8 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
         matMult = cfg.heavyArmorMultiplier;
     }
 
-    const float tearDmg = std::max(0.5f, ComputeTearDamage(event) * matMult);
+    const float npcMult = targetActor->IsPlayerRef() ? 1.0f : cfg.npcDamageMultiplier;
+    const float tearDmg = std::max(0.5f, ComputeTearDamage(event) * matMult * npcMult);
     const TearVolume hitVol = ComputeHitVolume(event, targetActor, tearDmg);
     const auto next = DamageStateManager::GetSingleton().ApplyDamage(
         targetActor->GetFormID(), bodyArmor->GetFormID(), tearDmg, hitVol);

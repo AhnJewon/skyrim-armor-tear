@@ -7,17 +7,15 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <d3dcompiler.h>
-#include <thread>
 #include <Windows.h>
 
 namespace ArmorTear {
 
 namespace {
 
-// Tiny SV_Position-only depth-prepass pixel shader.
-// Reconstructs true Skyrim world position from SV_Position + invWorldToClip,
-// then runs the exact same 3D volume tear discard (+0.20 unit margin to prevent cyan rim).
+// Tiny SV_Position-only depth-prepass pixel shader (fallback if null-PS depth prepass occurs).
 constexpr const char* kDepthTearHLSL = R"(
 #define ARMOR_TEAR_MAX_VOLUMES 8
 
@@ -93,7 +91,7 @@ void main(float4 svPos : SV_Position)
             break;
         }
         float3 center = g_TearCenterRadius[i].xyz;
-        float  radius = g_TearCenterRadius[i].w + 0.20; // Tiny margin prevents cyan border
+        float  radius = g_TearCenterRadius[i].w + 0.20;
         float  jagged = g_TearParams[i].x;
         float  seed   = g_TearParams[i].z;
 
@@ -213,107 +211,263 @@ bool VolumeMaskShader::InstallRenderHook() {
     _origUtilityRestore = utilityVtbl.write_vfunc(0x07, HookedUtilityRestoreGeometry);
 
     _hookInstalled = true;
-    logs::info("Installed BSLightingShader & BSUtilityShader Setup/RestoreGeometry hooks (CB b{}, game tid={}).",
-               kConstantBufferSlot, GetCurrentThreadId());
+    logs::info("Installed BSLightingShader & BSUtilityShader Setup/RestoreGeometry hooks (multi-actor pool={}, CB b{}, game tid={}).",
+               kMaxActiveActors, kConstantBufferSlot, GetCurrentThreadId());
     return true;
 }
 
-void VolumeMaskShader::StageCPUDataFromGameThread() {
+void VolumeMaskShader::PopulateCBData(const TearState& state, ArmorTearVolumeCBData& cb) {
     const auto& cfg = Config::GetSingleton().GetSettings();
-    ArmorTearVolumeCBData cb{};
+    cb = {};
+    cb.skinToRoot[0][0] = 1.0f;
+    cb.skinToRoot[1][1] = 1.0f;
+    cb.skinToRoot[2][2] = 1.0f;
+
+    cb.volumeCount = static_cast<std::uint32_t>((std::min)(state.volumes.size(), kMaxTearVolumes));
+    cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
+    cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
+    cb.minClipZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
+
+    for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
+        const auto& v = state.volumes[i];
+        cb.centerRadius[i][0] = v.localX;
+        cb.centerRadius[i][1] = v.localY;
+        cb.centerRadius[i][2] = v.localZ;
+        cb.centerRadius[i][3] = v.radius;
+        cb.params[i][0] = v.jaggedness;
+        cb.params[i][1] = v.patternId;
+        cb.params[i][2] = v.seed;
+        cb.params[i][3] = v.slashAngle;
+    }
+}
+
+void VolumeMaskShader::RecomputeActiveFlagLocked() {
+    bool any = false;
+    for (const auto& s : _stagedSlots) {
+        if (s.occupied) {
+            any = true;
+            break;
+        }
+    }
+    _hasActiveState.store(any, std::memory_order_release);
+}
+
+void VolumeMaskShader::SetActorState(RE::FormID actorID, const TearState& state) {
+    if (actorID == 0 || state.volumes.empty()) {
+        ClearActorBinding(actorID);
+        return;
+    }
+    if (!_hookInstalled) {
+        InstallRenderHook();
+    }
+
+    const auto& cfg = Config::GetSingleton().GetSettings();
+    const bool isPlayer = (actorID == kPlayerFormID);
+    if (!isPlayer && cfg.playerOnly) {
+        ClearActorBinding(actorID);
+        return;
+    }
+
     float invMat[4][4]{};
     bool invOk = false;
-
-    const bool active = _hasActiveState.load(std::memory_order_relaxed);
-    if (active && _needsInvMat.load(std::memory_order_relaxed)) {
+    if (_needsInvMat.load(std::memory_order_relaxed)) {
         if (auto* cam = RE::Main::WorldRootCamera()) {
             invOk = Invert4x4(cam->GetRuntimeData().worldToCam, invMat);
         }
     }
 
-    bool changed = false;
     {
         std::scoped_lock lock(_cpuMutex);
-        if (active) {
-            // Identity skinToRoot matrix (overridden per-draw only on offset submeshes).
-            cb.skinToRoot[0][0] = 1.0f; cb.skinToRoot[0][1] = 0.0f; cb.skinToRoot[0][2] = 0.0f; cb.skinToRoot[0][3] = 0.0f;
-            cb.skinToRoot[1][0] = 0.0f; cb.skinToRoot[1][1] = 1.0f; cb.skinToRoot[1][2] = 0.0f; cb.skinToRoot[1][3] = 0.0f;
-            cb.skinToRoot[2][0] = 0.0f; cb.skinToRoot[2][1] = 0.0f; cb.skinToRoot[2][2] = 1.0f; cb.skinToRoot[2][3] = 0.0f;
+        // 1. Existing slot for this actor?
+        int targetIdx = -1;
+        int emptyIdx = -1;
+        int lruNpcIdx = -1;
+        std::uint64_t lruSeq = UINT64_MAX;
+        std::size_t npcCount = 0;
 
-            // Pre-skinned ModelPosition mode: store bind-pose coordinates directly.
-            // Lighting.hlsl & Utility.hlsl discard in model space, so tears stay locked
-            // 0.0mm to vertices during walk/run/combat/crouch/HDT-SMP with zero 60Hz updates!
-            cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
-            cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
-            cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-            cb.minClipZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
-
-            for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
-                const auto& v = _activeState.volumes[i];
-                cb.centerRadius[i][0] = v.localX;
-                cb.centerRadius[i][1] = v.localY;
-                cb.centerRadius[i][2] = v.localZ;
-                cb.centerRadius[i][3] = v.radius;
-                cb.params[i][0] = v.jaggedness;
-                cb.params[i][1] = v.patternId;
-                cb.params[i][2] = v.seed;
-                cb.params[i][3] = v.slashAngle;
+        for (std::size_t i = 0; i < kMaxActiveActors; ++i) {
+            const auto& s = _stagedSlots[i];
+            if (s.occupied) {
+                if (s.actorFormID == actorID) {
+                    targetIdx = static_cast<int>(i);
+                    break;
+                }
+                if (s.actorFormID != kPlayerFormID) {
+                    ++npcCount;
+                    if (s.lastTouchedSeq < lruSeq) {
+                        lruSeq = s.lastTouchedSeq;
+                        lruNpcIdx = static_cast<int>(i);
+                    }
+                }
+            } else if (emptyIdx == -1) {
+                emptyIdx = static_cast<int>(i);
             }
         }
-        if (std::memcmp(&_stagedCB, &cb, sizeof(cb)) != 0) {
-            _stagedCB = cb;
-            changed = true;
+
+        if (targetIdx == -1) {
+            if (!isPlayer && npcCount >= cfg.maxNpcActors && lruNpcIdx != -1) {
+                targetIdx = lruNpcIdx;
+            } else if (emptyIdx != -1) {
+                targetIdx = emptyIdx;
+            } else if (lruNpcIdx != -1) {
+                targetIdx = lruNpcIdx;
+            } else {
+                targetIdx = 0;
+            }
         }
+
+        auto& slot = _stagedSlots[targetIdx];
+        slot.occupied = true;
+        slot.actorFormID = actorID;
+        slot.lastTouchedSeq = ++_touchSeq;
+        slot.state = state;
+        PopulateCBData(state, slot.cb);
+        ++slot.revision;
+
         if (invOk) {
             std::memcpy(_stagedInvWorldToClip, invMat, sizeof(invMat));
             _hasValidInvMat = true;
         }
+        RecomputeActiveFlagLocked();
+    }
+    _tableDirty.store(true, std::memory_order_release);
+}
+
+void VolumeMaskShader::ClearActorBinding(RE::FormID actorID) {
+    if (actorID == 0) {
+        return;
+    }
+    bool changed = false;
+    {
+        std::scoped_lock lock(_cpuMutex);
+        for (auto& slot : _stagedSlots) {
+            if (slot.occupied && slot.actorFormID == actorID) {
+                slot.occupied = false;
+                slot.actorFormID = 0;
+                slot.state = {};
+                slot.cb = {};
+                ++slot.revision;
+                changed = true;
+            }
+        }
+        if (changed) {
+            RecomputeActiveFlagLocked();
+        }
     }
     if (changed) {
-        _cbDirty.store(true, std::memory_order_release);
+        _tableDirty.store(true, std::memory_order_release);
+    }
+}
+
+void VolumeMaskShader::ClearAllBindings() {
+    {
+        std::scoped_lock lock(_cpuMutex);
+        for (auto& slot : _stagedSlots) {
+            if (slot.occupied) {
+                slot.occupied = false;
+                slot.actorFormID = 0;
+                slot.state = {};
+                slot.cb = {};
+                ++slot.revision;
+            }
+        }
+        _hasActiveState.store(false, std::memory_order_release);
+    }
+    _tableDirty.store(true, std::memory_order_release);
+}
+
+void VolumeMaskShader::PruneDisallowedNpcs() {
+    const auto& cfg = Config::GetSingleton().GetSettings();
+    bool changed = false;
+    {
+        std::scoped_lock lock(_cpuMutex);
+        // Count allowed NPCs sorted by recency if maxNpcActors was lowered
+        std::vector<std::pair<std::uint64_t, std::size_t>> keptNpcs;
+
+        for (std::size_t i = 0; i < kMaxActiveActors; ++i) {
+            auto& slot = _stagedSlots[i];
+            if (!slot.occupied) {
+                continue;
+            }
+            if (slot.actorFormID == kPlayerFormID) {
+                ArmorTearVolumeCBData updated{};
+                PopulateCBData(slot.state, updated);
+                if (std::memcmp(&slot.cb, &updated, sizeof(updated)) != 0) {
+                    slot.cb = updated;
+                    ++slot.revision;
+                    changed = true;
+                }
+                continue;
+            }
+
+            bool drop = cfg.playerOnly;
+            if (!drop) {
+                auto* act = RE::TESForm::LookupByID<RE::Actor>(slot.actorFormID);
+                if (!act || act->IsChild() || !act->HasKeywordString("ActorTypeNPC")) {
+                    drop = true;
+                } else if (cfg.npcFemaleOnly && (!act->GetActorBase() || !act->GetActorBase()->IsFemale())) {
+                    drop = true;
+                } else if (cfg.npcFollowersOnly && !act->IsPlayerTeammate()) {
+                    drop = true;
+                }
+            }
+
+            if (drop) {
+                slot.occupied = false;
+                slot.actorFormID = 0;
+                slot.state = {};
+                slot.cb = {};
+                ++slot.revision;
+                changed = true;
+            } else {
+                ArmorTearVolumeCBData updated{};
+                PopulateCBData(slot.state, updated);
+                if (std::memcmp(&slot.cb, &updated, sizeof(updated)) != 0) {
+                    slot.cb = updated;
+                    ++slot.revision;
+                    changed = true;
+                }
+                keptNpcs.emplace_back(slot.lastTouchedSeq, i);
+            }
+        }
+
+        if (keptNpcs.size() > cfg.maxNpcActors) {
+            std::sort(keptNpcs.begin(), keptNpcs.end());  // oldest first
+            const std::size_t toDrop = keptNpcs.size() - cfg.maxNpcActors;
+            for (std::size_t k = 0; k < toDrop; ++k) {
+                auto& slot = _stagedSlots[keptNpcs[k].second];
+                slot.occupied = false;
+                slot.actorFormID = 0;
+                slot.state = {};
+                slot.cb = {};
+                ++slot.revision;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            RecomputeActiveFlagLocked();
+        }
+    }
+    if (changed) {
+        _tableDirty.store(true, std::memory_order_release);
     }
 }
 
 void VolumeMaskShader::SetActiveState(const TearState& state) {
-    if (!_hookInstalled) {
-        InstallRenderHook();
-    }
-    {
-        std::scoped_lock lock(_cpuMutex);
-        _activeState = state;
-        const bool active = !state.volumes.empty();
-        _hasActiveState.store(active, std::memory_order_release);
-    }
-    StageCPUDataFromGameThread();
+    SetActorState(kPlayerFormID, state);
 }
 
 void VolumeMaskShader::ClearBinding() {
-    {
-        std::scoped_lock lock(_cpuMutex);
-        _hasActiveState.store(false, std::memory_order_release);
-        _activeState = {};
-        _stagedCB = {};
-    }
-    _cbDirty.store(true, std::memory_order_release);
+    ClearAllBindings();
 }
 
 bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
-    if (_activeBuffer && _offsetActiveBuffer && _emptyBuffer && _depthCB && _depthTearPS) {
+    if (_offsetActiveBuffer && _emptyBuffer && _depthCB && _depthTearPS) {
         return true;
     }
     if (!device) {
         return false;
-    }
-
-    if (!_activeBuffer) {
-        D3D11_BUFFER_DESC dynDesc{};
-        dynDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
-        dynDesc.Usage = D3D11_USAGE_DYNAMIC;
-        dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(device->CreateBuffer(&dynDesc, nullptr, _activeBuffer.GetAddressOf()))) {
-            return false;
-        }
     }
 
     if (!_offsetActiveBuffer) {
@@ -379,29 +533,120 @@ bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
 
     if (!_loggedBufferInit) {
         _loggedBufferInit = true;
-        logs::info("Created CB13 buffers + runtime ArmorTearDepthPS on render thread (tid={}).", GetCurrentThreadId());
+        logs::info("Created multi-actor CB13 resources + runtime ArmorTearDepthPS on render thread (tid={}).", GetCurrentThreadId());
     }
     return true;
 }
 
-bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
-    if (!geom) {
-        return false;
+void VolumeMaskShader::SyncRenderSlotsIfDirty(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    if (!_tableDirty.exchange(false, std::memory_order_acq_rel)) {
+        return;
     }
-    auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!player || geom->GetUserData() != player) {
-        return false;
+
+    struct SnapshotItem {
+        bool occupied = false;
+        RE::FormID actorFormID = 0;
+        std::uint64_t revision = 0;
+        ArmorTearVolumeCBData cb{};
+    };
+    std::array<SnapshotItem, kMaxActiveActors> snap{};
+    {
+        std::scoped_lock lock(_cpuMutex);
+        for (std::size_t i = 0; i < kMaxActiveActors; ++i) {
+            const auto& s = _stagedSlots[i];
+            snap[i].occupied = s.occupied;
+            snap[i].actorFormID = s.actorFormID;
+            snap[i].revision = s.revision;
+            if (s.occupied) {
+                snap[i].cb = s.cb;
+            }
+        }
+    }
+
+    for (std::size_t i = 0; i < kMaxActiveActors; ++i) {
+        auto& rs = _renderSlots[i];
+        const auto& sn = snap[i];
+        if (rs.revision == sn.revision && rs.occupied == sn.occupied) {
+            continue;
+        }
+
+        rs.occupied = sn.occupied;
+        rs.actorFormID = sn.actorFormID;
+        rs.revision = sn.revision;
+
+        if (!sn.occupied) {
+            rs.baseCB = {};
+            if (_lastOffsetSlotIdx == static_cast<int>(i)) {
+                _offsetBufferDirty = true;
+                _lastOffsetSlotIdx = -1;
+            }
+            continue;
+        }
+
+        if (!rs.buffer) {
+            D3D11_BUFFER_DESC dynDesc{};
+            dynDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
+            dynDesc.Usage = D3D11_USAGE_DYNAMIC;
+            dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            if (FAILED(device->CreateBuffer(&dynDesc, nullptr, rs.buffer.GetAddressOf()))) {
+                rs.occupied = false;
+                _tableDirty.store(true, std::memory_order_release);
+                continue;
+            }
+        }
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(ctx->Map(rs.buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, &sn.cb, sizeof(sn.cb));
+            ctx->Unmap(rs.buffer.Get(), 0);
+            rs.baseCB = sn.cb;
+            if (_lastOffsetSlotIdx == static_cast<int>(i)) {
+                _offsetBufferDirty = true;
+            }
+            ++_perfGpuUploads;
+
+            if (!_loggedFirstUpload && sn.cb.volumeCount > 0) {
+                _loggedFirstUpload = true;
+                logs::info("First GPU CB13 upload succeeded (actor={:08X}, slot={}, tid={}, volumeCount={}, minClipZ={:.1f}).",
+                           sn.actorFormID, i, GetCurrentThreadId(), sn.cb.volumeCount, sn.cb.minClipZ);
+            }
+        } else {
+            _tableDirty.store(true, std::memory_order_release);
+        }
+    }
+}
+
+int VolumeMaskShader::MatchActorArmorSlot(RE::BSGeometry* geom) const {
+    if (!geom) {
+        return -1;
+    }
+    auto* refr = geom->GetUserData();
+    if (!refr) {
+        return -1;
+    }
+    const RE::FormID fid = refr->GetFormID();
+    int slotIdx = -1;
+    for (std::size_t i = 0; i < kMaxActiveActors; ++i) {
+        const auto& rs = _renderSlots[i];
+        if (rs.occupied && rs.actorFormID == fid && rs.buffer) {
+            slotIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    if (slotIdx < 0) {
+        return -1;
     }
 
     const auto& rt = geom->GetGeometryRuntimeData();
     if (!rt.skinInstance) {
-        return false;
+        return -1;
     }
 
     if (auto* effect = rt.properties[RE::BSGeometry::States::kEffect].get()) {
         if (auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(effect)) {
             if (shader->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace)) {
-                return false;
+                return -1;
             }
             if (auto* mat = shader->material) {
                 const auto feat = mat->GetFeature();
@@ -409,15 +654,20 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
                     feat == RE::BSShaderMaterial::Feature::kFaceGenRGBTint ||
                     feat == RE::BSShaderMaterial::Feature::kHairTint ||
                     feat == RE::BSShaderMaterial::Feature::kEye) {
-                    return false;
+                    return -1;
                 }
             }
         }
     }
 
-    // Phase 4: Respect per-slot tear toggles (Body / Hands / Feet / Head) via player's BipedAnim
     const auto& cfg = Config::GetSingleton().GetSettings();
-    if (auto biped = player->GetBiped()) {
+    auto* actor = refr->As<RE::Actor>();
+    if (!actor) {
+        return -1;
+    }
+
+    // Respect per-slot tear toggles (Body / Hands / Feet / Head) via this actor's BipedAnim
+    if (auto biped = actor->GetBiped()) {
         auto matchesSlot = [&](RE::BIPED_OBJECT slot) -> bool {
             const auto* slotObj = biped->objects[slot].partClone.get();
             if (!slotObj) {
@@ -432,21 +682,21 @@ bool VolumeMaskShader::IsPlayerArmorGeometry(RE::BSGeometry* geom) {
         };
 
         if (matchesSlot(RE::BIPED_OBJECT::kFeet) || matchesSlot(RE::BIPED_OBJECT::kCalves)) {
-            return cfg.tearFeet;
+            return cfg.tearFeet ? slotIdx : -1;
         }
         if (matchesSlot(RE::BIPED_OBJECT::kHands) || matchesSlot(RE::BIPED_OBJECT::kForearms)) {
-            return cfg.tearHands;
+            return cfg.tearHands ? slotIdx : -1;
         }
         if (matchesSlot(RE::BIPED_OBJECT::kHead) || matchesSlot(RE::BIPED_OBJECT::kHair) ||
             matchesSlot(RE::BIPED_OBJECT::kCirclet) || matchesSlot(RE::BIPED_OBJECT::kLongHair)) {
-            return cfg.tearHead;
+            return cfg.tearHead ? slotIdx : -1;
         }
         if (matchesSlot(RE::BIPED_OBJECT::kBody)) {
-            return cfg.tearBody;
+            return cfg.tearBody ? slotIdx : -1;
         }
     }
 
-    return cfg.tearBody;
+    return cfg.tearBody ? slotIdx : -1;
 }
 
 void VolumeMaskShader::BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired) {
@@ -473,7 +723,6 @@ void VolumeMaskShader::RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw)
         return;
     }
 
-    // Check window expiry only every 1024 hook calls to keep profiler cost negligible
     if ((_perfTotalHooks & 1023u) != 0) {
         return;
     }
@@ -536,22 +785,23 @@ void VolumeMaskShader::ComputeInverseTransform3x4(const RE::NiTransform& xf, flo
     }
 }
 
-ID3D11Buffer* VolumeMaskShader::ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom) {
+ID3D11Buffer* VolumeMaskShader::ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom, int slotIdx) {
+    auto& rs = _renderSlots[slotIdx];
     if (!geom) {
-        return _activeBuffer.Get();
+        return rs.buffer.Get();
     }
     const auto& rt = geom->GetGeometryRuntimeData();
     const auto* skinInst = rt.skinInstance.get();
     const auto* skinData = skinInst ? skinInst->skinData.get() : nullptr;
     if (!skinData || IsIdentityTransform(skinData->rootParentToSkin)) {
-        return _activeBuffer.Get();
+        return rs.buffer.Get();
     }
 
     float inv3x4[3][4]{};
     ComputeInverseTransform3x4(skinData->rootParentToSkin, inv3x4);
 
-    if (_offsetBufferDirty || std::memcmp(inv3x4, _lastOffsetSkinToRoot, sizeof(inv3x4)) != 0) {
-        ArmorTearVolumeCBData offsetCB = _lastUploadedBaseCB;
+    if (_offsetBufferDirty || _lastOffsetSlotIdx != slotIdx || std::memcmp(inv3x4, _lastOffsetSkinToRoot, sizeof(inv3x4)) != 0) {
+        ArmorTearVolumeCBData offsetCB = rs.baseCB;
         std::memcpy(offsetCB.skinToRoot, inv3x4, sizeof(inv3x4));
 
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -559,6 +809,7 @@ ID3D11Buffer* VolumeMaskShader::ResolveActiveBufferForGeometry(ID3D11DeviceConte
             std::memcpy(mapped.pData, &offsetCB, sizeof(offsetCB));
             ctx->Unmap(_offsetActiveBuffer.Get(), 0);
             std::memcpy(_lastOffsetSkinToRoot, inv3x4, sizeof(inv3x4));
+            _lastOffsetSlotIdx = slotIdx;
             _offsetBufferDirty = false;
             ++_perfGpuUploads;
 
@@ -566,11 +817,11 @@ ID3D11Buffer* VolumeMaskShader::ResolveActiveBufferForGeometry(ID3D11DeviceConte
                 _loggedFirstOffsetSubmesh = true;
                 const auto& xf = skinData->rootParentToSkin;
                 const char* geomName = geom->name.c_str() ? geom->name.c_str() : "<unnamed>";
-                logs::info("Applied NiSkinData::rootParentToSkin inverse for offset submesh '{}' (trans=({:.1f},{:.1f},{:.1f}), scale={:.2f}).",
-                           geomName, xf.translate.x, xf.translate.y, xf.translate.z, xf.scale);
+                logs::info("Applied NiSkinData::rootParentToSkin inverse for offset submesh '{}' (actor={:08X}, trans=({:.1f},{:.1f},{:.1f}), scale={:.2f}).",
+                           geomName, rs.actorFormID, xf.translate.x, xf.translate.y, xf.translate.z, xf.scale);
             }
         } else {
-            return _activeBuffer.Get();
+            return rs.buffer.Get();
         }
     }
 
@@ -583,7 +834,7 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     }
 
     const bool active = _hasActiveState.load(std::memory_order_relaxed);
-    if (!active && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
+    if (!active && !_tableDirty.load(std::memory_order_relaxed) && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
         RecordPerfSample(0, false);
         return;
     }
@@ -598,30 +849,12 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    if (active && _cbDirty.exchange(false, std::memory_order_acq_rel)) {
-        ArmorTearVolumeCBData localCopy{};
-        {
-            std::scoped_lock lock(_cpuMutex);
-            localCopy = _stagedCB;
-        }
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
-            ctx->Unmap(_activeBuffer.Get(), 0);
-            _lastUploadedBaseCB = localCopy;
-            _offsetBufferDirty = true;
-            ++_perfGpuUploads;
-        } else {
-            _cbDirty.store(true, std::memory_order_release);
-        }
-    }
+    SyncRenderSlotsIfDirty(device, ctx);
 
-    const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
+    const int slotIdx = active ? MatchActorArmorSlot(pass->geometry) : -1;
+    BindCB13IfNeeded(ctx, slotIdx >= 0 ? ResolveActiveBufferForGeometry(ctx, pass->geometry, slotIdx) : _emptyBuffer.Get());
 
-    // State-tracked CB13 bind: skips redundant PSSetConstantBuffers on thousands of non-armor draws
-    BindCB13IfNeeded(ctx, useActive ? ResolveActiveBufferForGeometry(ctx, pass->geometry) : _emptyBuffer.Get());
-
-    if (!useActive) {
+    if (slotIdx < 0) {
         QueryPerformanceCounter(&t1);
         RecordPerfSample(t1.QuadPart - t0.QuadPart, false);
         return;
@@ -631,15 +864,14 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     const bool hasExistingPS = (_savedUtilPS != nullptr);
 
     if (hasExistingPS) {
-        // Patched Utility.hlsl PS is already bound (RENDER_DEPTH / ALPHA_TEST) and reads CB13 directly.
         _savedUtilPS.Reset();
         if (!_loggedFirstUtilCB13) {
             _loggedFirstUtilCB13 = true;
             D3D11_VIEWPORT vp{};
             UINT numVP = 1;
             ctx->RSGetViewports(&numVP, &vp);
-            logs::info("Bound CB13 to existing Utility.hlsl PS on player armor (passEnum=0x{:X}, vp={}x{}, tid={}).",
-                       pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
+            logs::info("Bound CB13 to existing Utility.hlsl PS (actor={:08X}, passEnum=0x{:X}, vp={}x{}, tid={}).",
+                       _renderSlots[slotIdx].actorFormID, pass->passEnum, static_cast<int>(vp.Width), static_cast<int>(vp.Height), GetCurrentThreadId());
         }
         QueryPerformanceCounter(&t1);
         RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
@@ -662,11 +894,9 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    // Lazily enable worldToCam inversion only if null-PS depth path is ever hit
     _needsInvMat.store(true, std::memory_order_relaxed);
 
     DepthTearCBData depthData{};
-    ArmorTearVolumeCBData volCopy{};
     bool matOk = false;
     {
         std::scoped_lock lock(_cpuMutex);
@@ -674,9 +904,8 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         if (matOk) {
             std::memcpy(depthData.invWorldToClip, _stagedInvWorldToClip, sizeof(depthData.invWorldToClip));
         }
-        volCopy = _stagedCB;
     }
-    if (!matOk || volCopy.volumeCount == 0) {
+    if (!matOk || _renderSlots[slotIdx].baseCB.volumeCount == 0) {
         QueryPerformanceCounter(&t1);
         RecordPerfSample(t1.QuadPart - t0.QuadPart, true);
         return;
@@ -730,7 +959,7 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
     }
 
     const bool active = _hasActiveState.load(std::memory_order_relaxed);
-    if (!active && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
+    if (!active && !_tableDirty.load(std::memory_order_relaxed) && _boundCB13 != nullptr && _boundCB13 == _emptyBuffer.Get()) {
         RecordPerfSample(0, false);
         return;
     }
@@ -745,42 +974,20 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         return;
     }
 
-    if (active && _cbDirty.exchange(false, std::memory_order_acq_rel)) {
-        ArmorTearVolumeCBData localCopy{};
-        {
-            std::scoped_lock lock(_cpuMutex);
-            localCopy = _stagedCB;
-        }
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
-            ctx->Unmap(_activeBuffer.Get(), 0);
-            _lastUploadedBaseCB = localCopy;
-            _offsetBufferDirty = true;
-            ++_perfGpuUploads;
+    SyncRenderSlotsIfDirty(device, ctx);
 
-            if (!_loggedFirstUpload && localCopy.volumeCount > 0) {
-                _loggedFirstUpload = true;
-                logs::info("First GPU CB13 upload succeeded (tid={}, volumeCount={}, minClipZ={:.1f}).",
-                           GetCurrentThreadId(), localCopy.volumeCount, localCopy.minClipZ);
-            }
-        } else {
-            _cbDirty.store(true, std::memory_order_release);
-        }
-    }
-
-    const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
-    if (useActive && !_loggedFirstArmorBind) {
+    const int slotIdx = active ? MatchActorArmorSlot(pass->geometry) : -1;
+    if (slotIdx >= 0 && !_loggedFirstArmorBind) {
         _loggedFirstArmorBind = true;
         const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
-        logs::info("First player armor draw bound to active CB13 (native depth): '{}' (tid={}).",
-                   geomName, GetCurrentThreadId());
+        logs::info("First actor armor draw bound to active CB13 (actor={:08X}, slot={}, geom='{}', tid={}).",
+                   _renderSlots[slotIdx].actorFormID, slotIdx, geomName, GetCurrentThreadId());
     }
 
-    BindCB13IfNeeded(ctx, useActive ? ResolveActiveBufferForGeometry(ctx, pass->geometry) : _emptyBuffer.Get());
+    BindCB13IfNeeded(ctx, slotIdx >= 0 ? ResolveActiveBufferForGeometry(ctx, pass->geometry, slotIdx) : _emptyBuffer.Get());
 
     QueryPerformanceCounter(&t1);
-    RecordPerfSample(t1.QuadPart - t0.QuadPart, useActive);
+    RecordPerfSample(t1.QuadPart - t0.QuadPart, slotIdx >= 0);
 }
 
 void VolumeMaskShader::OnLightingRestoreGeometry() {

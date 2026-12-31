@@ -123,31 +123,67 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
     } else if (msg->type == SKSE::MessagingInterface::kPostLoadGame) {
         if (auto* taskIntfc = SKSE::GetTaskInterface()) {
             taskIntfc->AddTask([]() {
+                ArmorTear::VolumeMaskShader::GetSingleton().ClearAllBindings();
+                const auto& cfg = ArmorTear::Config::GetSingleton().GetSettings();
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player) {
-                    ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
-                    return;
-                }
-                auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
-                if (bodyArmor) {
-                    if (auto st = ArmorTear::DamageStateManager::GetSingleton().GetState(
-                            player->GetFormID(), bodyArmor->GetFormID())) {
-                        if (!st->volumes.empty()) {
-                            ArmorTear::MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
-                            ArmorTear::ExposureBridge::GetSingleton().SyncPlayerExposure(player, *st, false);
-                            logs::info("Restored tear visual after load (armor {:08X}, stage {}, volumes {}, locked={}).",
-                                       bodyArmor->GetFormID(), st->stage, st->volumes.size(), st->locked);
-                            return;
+                if (player) {
+                    auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
+                    if (bodyArmor) {
+                        if (auto st = ArmorTear::DamageStateManager::GetSingleton().GetState(
+                                player->GetFormID(), bodyArmor->GetFormID())) {
+                            if (!st->volumes.empty()) {
+                                ArmorTear::MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
+                                ArmorTear::ExposureBridge::GetSingleton().SyncPlayerExposure(player, *st, false);
+                                logs::info("Restored tear visual after load (armor {:08X}, stage {}, volumes {}, locked={}).",
+                                           bodyArmor->GetFormID(), st->stage, st->volumes.size(), st->locked);
+                            } else {
+                                ArmorTear::ExposureBridge::GetSingleton().Reset(player);
+                            }
+                        } else {
+                            ArmorTear::ExposureBridge::GetSingleton().Reset(player);
                         }
+                    } else {
+                        ArmorTear::ExposureBridge::GetSingleton().Reset(player);
                     }
                 }
-                ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
-                ArmorTear::ExposureBridge::GetSingleton().Reset(player);
-                logs::info("Cleared tear visual after load (no active tear state on equipped body armor).");
+
+                // Restore saved tear visuals for currently loaded NPCs
+                if (!cfg.playerOnly && cfg.enabled) {
+                    std::size_t restoredNpcs = 0;
+                    if (auto* procLists = RE::ProcessLists::GetSingleton()) {
+                        for (auto& handle : procLists->highActorHandles) {
+                            auto actorPtr = handle.get();
+                            auto* npc = actorPtr.get();
+                            if (!npc || npc->IsPlayerRef() || npc->IsChild() || !npc->HasKeywordString("ActorTypeNPC")) {
+                                continue;
+                            }
+                            if (cfg.npcFemaleOnly && (!npc->GetActorBase() || !npc->GetActorBase()->IsFemale())) {
+                                continue;
+                            }
+                            if (cfg.npcFollowersOnly && !npc->IsPlayerTeammate()) {
+                                continue;
+                            }
+                            auto* bodyArmor = npc->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
+                            if (!bodyArmor) {
+                                continue;
+                            }
+                            if (auto st = ArmorTear::DamageStateManager::GetSingleton().GetState(
+                                    npc->GetFormID(), bodyArmor->GetFormID())) {
+                                if (!st->volumes.empty()) {
+                                    ArmorTear::MaskRenderer::GetSingleton().ApplyTearVisual(npc, bodyArmor, *st);
+                                    ++restoredNpcs;
+                                }
+                            }
+                        }
+                    }
+                    if (restoredNpcs > 0) {
+                        logs::info("Restored tear visuals for {} loaded NPC(s) after load.", restoredNpcs);
+                    }
+                }
             });
         }
     } else if (msg->type == SKSE::MessagingInterface::kNewGame) {
-        ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
+        ArmorTear::VolumeMaskShader::GetSingleton().ClearAllBindings();
         ArmorTear::ExposureBridge::GetSingleton().Reset(RE::PlayerCharacter::GetSingleton());
     }
 }

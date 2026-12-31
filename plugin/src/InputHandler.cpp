@@ -35,7 +35,9 @@ RE::BSEventNotifyControl InputHandler::ProcessEvent(
         Config::GetSingleton().Load();
         const auto& cfg = Config::GetSingleton().GetSettings();
         if (!cfg.enabled || !cfg.enableVolumeShader) {
-            VolumeMaskShader::GetSingleton().ClearBinding();
+            VolumeMaskShader::GetSingleton().ClearAllBindings();
+        } else {
+            VolumeMaskShader::GetSingleton().PruneDisallowedNpcs();
         }
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             if (auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) {

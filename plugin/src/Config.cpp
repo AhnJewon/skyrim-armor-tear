@@ -86,6 +86,13 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
         static_cast<float>(ini.GetDoubleValue("Exposure", "fArousalGainScale", _settings.arousalGainScale)), 0.0f, 3.0f);
     _settings.syncSexLabApproach = ini.GetBoolValue("Exposure", "bSyncSexLabApproach", _settings.syncSexLabApproach);
 
+    _settings.npcFemaleOnly = ini.GetBoolValue("NPC", "bNpcFemaleOnly", _settings.npcFemaleOnly);
+    _settings.npcFollowersOnly = ini.GetBoolValue("NPC", "bNpcFollowersOnly", _settings.npcFollowersOnly);
+    _settings.maxNpcActors = static_cast<std::uint32_t>(std::clamp(
+        ini.GetLongValue("NPC", "iMaxNpcActors", static_cast<long>(_settings.maxNpcActors)), 1L, 15L));
+    _settings.npcDamageMultiplier = std::clamp(
+        static_cast<float>(ini.GetDoubleValue("NPC", "fNpcDamageMultiplier", _settings.npcDamageMultiplier)), 0.2f, 3.0f);
+
     logs::info("Loaded INI settings from {}", iniPath.string());
 }
 

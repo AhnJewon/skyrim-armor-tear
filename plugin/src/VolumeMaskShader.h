@@ -6,6 +6,7 @@
 
 #include "DamageState.h"
 
+#include <array>
 #include <atomic>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -41,6 +42,8 @@ class VolumeMaskShader {
 public:
     static constexpr UINT kConstantBufferSlot = 13;
     static constexpr UINT kDepthCBSlot = 12;
+    static constexpr std::size_t kMaxActiveActors = 16;  // 1 reserved for player + up to 15 concurrent NPCs
+    static constexpr RE::FormID kPlayerFormID = 0x14;
 
     static VolumeMaskShader& GetSingleton();
 
@@ -50,7 +53,13 @@ public:
     // fishnets, and alpha-blended sheer fabrics simultaneously — with zero drift and zero 60Hz ticker.
     bool InstallRenderHook();
 
-    // Game-thread only: stages CPU data (zero D3D11 calls here).
+    // Game-thread only: manages per-actor staging table (zero D3D11 calls here).
+    void SetActorState(RE::FormID actorID, const TearState& state);
+    void ClearActorBinding(RE::FormID actorID);
+    void ClearAllBindings();
+    void PruneDisallowedNpcs();
+
+    // Backwards-compatible wrappers
     void SetActiveState(const TearState& state);
     void ClearBinding();
 
@@ -61,16 +70,35 @@ public:
     void OnUtilityRestoreGeometry();
 
 private:
+    struct StagedActorSlot {
+        bool occupied = false;
+        RE::FormID actorFormID = 0;
+        std::uint64_t lastTouchedSeq = 0;
+        TearState state{};
+        ArmorTearVolumeCBData cb{};
+        std::uint64_t revision = 0;
+    };
+
+    struct RenderActorSlot {
+        bool occupied = false;
+        RE::FormID actorFormID = 0;
+        std::uint64_t revision = 0;
+        ArmorTearVolumeCBData baseCB{};
+        Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+    };
+
     VolumeMaskShader() = default;
-    void StageCPUDataFromGameThread();
+    static void PopulateCBData(const TearState& state, ArmorTearVolumeCBData& cb);
+    void RecomputeActiveFlagLocked();
     bool EnsureRenderResources(ID3D11Device* device);
-    ID3D11Buffer* ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom);
+    void SyncRenderSlotsIfDirty(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    int MatchActorArmorSlot(RE::BSGeometry* geom) const;
+    ID3D11Buffer* ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom, int slotIdx);
     void BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired);
     void RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw);
     static bool IsIdentityTransform(const RE::NiTransform& xf);
     static void ComputeInverseTransform3x4(const RE::NiTransform& xf, float out[3][4]);
     static bool Invert4x4(const float m[4][4], float out[4][4]);
-    static bool IsPlayerArmorGeometry(RE::BSGeometry* geom);
 
     static void HookedLightingSetupGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t flags);
     static void HookedLightingRestoreGeometry(RE::BSShader* self, RE::BSRenderPass* pass, std::uint32_t renderFlags);
@@ -83,24 +111,24 @@ private:
     static inline REL::Relocation<decltype(HookedUtilityRestoreGeometry)> _origUtilityRestore;
 
     std::mutex _cpuMutex;
-    TearState _activeState{};
-    ArmorTearVolumeCBData _stagedCB{};
+    std::array<StagedActorSlot, kMaxActiveActors> _stagedSlots{};
+    std::uint64_t _touchSeq = 0;
     float _stagedInvWorldToClip[4][4]{};
     bool _hasValidInvMat = false;
     bool _hookInstalled = false;
     std::atomic<bool> _hasActiveState{ false };
-    std::atomic<bool> _cbDirty{ true };
+    std::atomic<bool> _tableDirty{ false };
     std::atomic<bool> _needsInvMat{ false };
 
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
-    Microsoft::WRL::ComPtr<ID3D11Buffer> _activeBuffer;
+    std::array<RenderActorSlot, kMaxActiveActors> _renderSlots{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> _offsetActiveBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _emptyBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _depthCB;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _depthTearPS;
 
-    // Cached base CB13 & per-submesh offset state (render thread only)
-    ArmorTearVolumeCBData _lastUploadedBaseCB{};
+    // Cached per-submesh offset state (render thread only)
+    int _lastOffsetSlotIdx = -1;
     float _lastOffsetSkinToRoot[3][4]{};
     bool _offsetBufferDirty = true;
 
@@ -119,13 +147,13 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> _savedUtilCB12;
     bool _utilPSOverridden = false;
 
-    bool _loggedFirstHookCall = false;
     bool _loggedBufferInit = false;
+    bool _loggedFirstHookCall = false;
     bool _loggedFirstUpload = false;
     bool _loggedFirstArmorBind = false;
-    bool _loggedFirstDepthPS = false;
     bool _loggedFirstUtilCB13 = false;
     bool _loggedFirstUtilSkip = false;
+    bool _loggedFirstDepthPS = false;
     bool _loggedFirstOffsetSubmesh = false;
 };
 

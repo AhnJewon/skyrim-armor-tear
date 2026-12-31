@@ -69,6 +69,12 @@ struct Settings {
     bool zoneExposureBoost = true;       // Chest/groin/ass tears trigger exposure immediately
     float arousalGainScale = 1.0f;       // 0.0..3.0 multiplier for OSL Aroused pulses
     bool syncSexLabApproach = true;      // Sync proxy keywords & SexLab Approach globals
+
+    // Phase 7: Multi-actor NPC tearing filters & multiplier (used when bPlayerOnly = false)
+    bool npcFemaleOnly = true;           // Only tear female NPCs (3BA/CBBE)
+    bool npcFollowersOnly = false;       // Restrict NPC tearing to player teammates/followers
+    std::uint32_t maxNpcActors = 12;     // 1..15 concurrent torn NPC slots (+1 reserved for player)
+    float npcDamageMultiplier = 1.0f;    // 0.2..3.0 tear speed multiplier for NPCs
 };
 
 class Config {
