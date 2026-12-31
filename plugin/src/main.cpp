@@ -1,5 +1,6 @@
 #include "Config.h"
 #include "DamageState.h"
+#include "ExposureBridge.h"
 #include "HitTracker.h"
 #include "InputHandler.h"
 #include "MaskRenderer.h"
@@ -113,6 +114,7 @@ void SetupLog() {
 void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
     if (msg->type == SKSE::MessagingInterface::kDataLoaded) {
         ArmorTear::Config::GetSingleton().Load();
+        ArmorTear::ExposureBridge::GetSingleton().Initialize();
         ArmorTear::HitTracker::GetSingleton().Register();
         ArmorTear::InputHandler::GetSingleton().Register();
         ArmorTear::VolumeMaskShader::GetSingleton().InstallRenderHook();
@@ -132,6 +134,7 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                             player->GetFormID(), bodyArmor->GetFormID())) {
                         if (!st->volumes.empty()) {
                             ArmorTear::MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
+                            ArmorTear::ExposureBridge::GetSingleton().SyncPlayerExposure(player, *st, false);
                             logs::info("Restored tear visual after load (armor {:08X}, stage {}, volumes {}, locked={}).",
                                        bodyArmor->GetFormID(), st->stage, st->volumes.size(), st->locked);
                             return;
@@ -139,11 +142,13 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* msg) {
                     }
                 }
                 ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
+                ArmorTear::ExposureBridge::GetSingleton().Reset(player);
                 logs::info("Cleared tear visual after load (no active tear state on equipped body armor).");
             });
         }
     } else if (msg->type == SKSE::MessagingInterface::kNewGame) {
         ArmorTear::VolumeMaskShader::GetSingleton().ClearBinding();
+        ArmorTear::ExposureBridge::GetSingleton().Reset(RE::PlayerCharacter::GetSingleton());
     }
 }
 

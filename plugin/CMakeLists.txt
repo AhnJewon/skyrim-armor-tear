@@ -22,6 +22,7 @@ add_commonlibsse_plugin(
         src/main.cpp
         src/Config.cpp
         src/DamageState.cpp
+        src/ExposureBridge.cpp
         src/VolumeMaskShader.cpp
         src/MaskRenderer.cpp
         src/HitTracker.cpp

@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "DamageState.h"
+#include "ExposureBridge.h"
 #include "MaskRenderer.h"
 
 #include <cmath>
@@ -339,6 +340,9 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
                next.stage, next.durability, next.maxDurability, next.volumes.size(),
                static_cast<int>(hitVol.patternId), hitVol.localZ, hitVol.radius, maxMergedRadius);
     MaskRenderer::GetSingleton().ApplyTearVisual(targetActor, bodyArmor, next);
+    if (targetActor->IsPlayerRef()) {
+        ExposureBridge::GetSingleton().SyncPlayerExposure(targetActor, next, true);
+    }
 
     return RE::BSEventNotifyControl::kContinue;
 }
@@ -365,13 +369,23 @@ RE::BSEventNotifyControl HitTracker::ProcessEvent(
         if (const auto st = DamageStateManager::GetSingleton().GetState(actor->GetFormID(), armor->GetFormID())) {
             if (st->stage > 0 || !st->volumes.empty()) {
                 MaskRenderer::GetSingleton().ApplyTearVisual(actor, armor, *st);
+                if (actor->IsPlayerRef()) {
+                    ExposureBridge::GetSingleton().SyncPlayerExposure(actor, *st, false);
+                }
+                return RE::BSEventNotifyControl::kContinue;
             }
+        }
+        if (actor->IsPlayerRef()) {
+            ExposureBridge::GetSingleton().Reset(actor);
         }
     } else {
         if (Config::GetSingleton().GetSettings().repairOnUnequip) {
             DamageStateManager::GetSingleton().Repair(actor->GetFormID(), armor->GetFormID());
         }
         MaskRenderer::GetSingleton().ResetTearVisual(actor, armor);
+        if (actor->IsPlayerRef()) {
+            ExposureBridge::GetSingleton().Reset(actor);
+        }
     }
 
     return RE::BSEventNotifyControl::kContinue;

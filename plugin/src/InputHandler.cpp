@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "DamageState.h"
+#include "ExposureBridge.h"
 #include "MaskRenderer.h"
 #include "VolumeMaskShader.h"
 
@@ -35,13 +36,19 @@ RE::BSEventNotifyControl InputHandler::ProcessEvent(
         const auto& cfg = Config::GetSingleton().GetSettings();
         if (!cfg.enabled || !cfg.enableVolumeShader) {
             VolumeMaskShader::GetSingleton().ClearBinding();
-        } else if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+        }
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             if (auto* bodyArmor = player->GetWornArmor(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) {
                 if (auto st = DamageStateManager::GetSingleton().GetState(player->GetFormID(), bodyArmor->GetFormID())) {
-                    if (!st->volumes.empty()) {
+                    if (!st->volumes.empty() && cfg.enabled && cfg.enableVolumeShader) {
                         MaskRenderer::GetSingleton().ApplyTearVisual(player, bodyArmor, *st);
                     }
+                    ExposureBridge::GetSingleton().SyncPlayerExposure(player, *st, false);
+                } else {
+                    ExposureBridge::GetSingleton().Reset(player);
                 }
+            } else {
+                ExposureBridge::GetSingleton().Reset(player);
             }
         }
         logs::debug("Hot-reloaded settings after JournalMenu/MCM close.");
@@ -61,6 +68,7 @@ void InputHandler::HandleRepairHotkey() {
 
     DamageStateManager::GetSingleton().Repair(player->GetFormID(), armor->GetFormID());
     MaskRenderer::GetSingleton().ResetTearVisual(player, armor);
+    ExposureBridge::GetSingleton().Reset(player);
 
     if (Config::GetSingleton().GetSettings().showNotifications) {
         RE::DebugNotification("Armor Tear: Outfit repaired.");

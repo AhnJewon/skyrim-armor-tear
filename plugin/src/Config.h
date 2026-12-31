@@ -62,6 +62,13 @@ struct Settings {
     float clothMultiplier = 1.40f;
     float lightArmorMultiplier = 1.00f;
     float heavyArmorMultiplier = 0.55f;
+
+    // Phase 6: Optional Exposure / OSL Aroused / SexLab Approach soft integration
+    bool enableExposure = true;
+    std::uint32_t exposureMinStage = 2;  // 1..4
+    bool zoneExposureBoost = true;       // Chest/groin/ass tears trigger exposure immediately
+    float arousalGainScale = 1.0f;       // 0.0..3.0 multiplier for OSL Aroused pulses
+    bool syncSexLabApproach = true;      // Sync proxy keywords & SexLab Approach globals
 };
 
 class Config {

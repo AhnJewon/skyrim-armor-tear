@@ -78,6 +78,14 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.lightArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fLightArmorMultiplier", _settings.lightArmorMultiplier));
     _settings.heavyArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fHeavyArmorMultiplier", _settings.heavyArmorMultiplier));
 
+    _settings.enableExposure = ini.GetBoolValue("Exposure", "bEnableExposure", _settings.enableExposure);
+    _settings.exposureMinStage = static_cast<std::uint32_t>(std::clamp(
+        ini.GetLongValue("Exposure", "iExposureMinStage", static_cast<long>(_settings.exposureMinStage)), 1L, 4L));
+    _settings.zoneExposureBoost = ini.GetBoolValue("Exposure", "bZoneExposureBoost", _settings.zoneExposureBoost);
+    _settings.arousalGainScale = std::clamp(
+        static_cast<float>(ini.GetDoubleValue("Exposure", "fArousalGainScale", _settings.arousalGainScale)), 0.0f, 3.0f);
+    _settings.syncSexLabApproach = ini.GetBoolValue("Exposure", "bSyncSexLabApproach", _settings.syncSexLabApproach);
+
     logs::info("Loaded INI settings from {}", iniPath.string());
 }
 
