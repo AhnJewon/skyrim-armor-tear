@@ -78,12 +78,6 @@ void Config::LoadIni(const std::filesystem::path& iniPath) {
     _settings.lightArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fLightArmorMultiplier", _settings.lightArmorMultiplier));
     _settings.heavyArmorMultiplier = static_cast<float>(ini.GetDoubleValue("Materials", "fHeavyArmorMultiplier", _settings.heavyArmorMultiplier));
 
-    for (std::size_t i = 0; i < 5; ++i) {
-        const auto key = "iStage" + std::to_string(i) + "AlphaThreshold";
-        const auto val = ini.GetLongValue("Visual", key.c_str(), _settings.stageThresholds[i]);
-        _settings.stageThresholds[i] = static_cast<std::uint8_t>(std::clamp<long>(val, 0, 255));
-    }
-
     logs::info("Loaded INI settings from {}", iniPath.string());
 }
 

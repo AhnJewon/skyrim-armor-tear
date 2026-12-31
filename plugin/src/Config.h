@@ -62,9 +62,6 @@ struct Settings {
     float clothMultiplier = 1.40f;
     float lightArmorMultiplier = 1.00f;
     float heavyArmorMultiplier = 0.55f;
-
-    // Phase 1 fallback: Progressive alpha threshold values per tear stage (0..4)
-    std::uint8_t stageThresholds[5] = { 128, 152, 180, 208, 236 };
 };
 
 class Config {

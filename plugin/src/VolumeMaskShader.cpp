@@ -2,6 +2,8 @@
 
 #include "Config.h"
 #include "RE/B/BSRenderManager.h"
+#include "RE/N/NiSkinData.h"
+#include "RE/N/NiSkinInstance.h"
 
 #include <chrono>
 #include <cmath>
@@ -27,13 +29,13 @@ cbuffer DepthTearCB : register(b12)
 
 cbuffer ArmorTearVolumeCB : register(b13)
 {
-    float4 g_ActorWorldPosYaw;
+    float4 g_SkinToRoot[3];
     float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
     float4 g_TearParams[ARMOR_TEAR_MAX_VOLUMES];
     uint   g_TearVolumeCount;
     float  g_EdgeDarkenWidth;
     float  g_EdgeDarkenStrength;
-    float  g_TearStageNorm;
+    float  g_MinClipZ;
 };
 
 float ArmorTearHash31(float3 p)
@@ -81,21 +83,7 @@ void main(float4 svPos : SV_Position)
     {
         return;
     }
-    float3 trueWorldPos = worldH.xyz / worldH.w;
-
-    float3 rel = trueWorldPos - g_ActorWorldPosYaw.xyz;
-    if (dot(rel, rel) > 22500.0)
-    {
-        return;
-    }
-
-    float s, c;
-    sincos(g_ActorWorldPosYaw.w, s, c);
-    float3 localPos = float3(
-        rel.x * c - rel.y * s,
-        rel.x * s + rel.y * c,
-        rel.z
-    );
+    float3 localPos = worldH.xyz / worldH.w;
 
     [unroll]
     for (uint i = 0; i < ARMOR_TEAR_MAX_VOLUMES; ++i)
@@ -247,6 +235,11 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
     {
         std::scoped_lock lock(_cpuMutex);
         if (active) {
+            // Identity skinToRoot matrix (overridden per-draw only on offset submeshes).
+            cb.skinToRoot[0][0] = 1.0f; cb.skinToRoot[0][1] = 0.0f; cb.skinToRoot[0][2] = 0.0f; cb.skinToRoot[0][3] = 0.0f;
+            cb.skinToRoot[1][0] = 0.0f; cb.skinToRoot[1][1] = 1.0f; cb.skinToRoot[1][2] = 0.0f; cb.skinToRoot[1][3] = 0.0f;
+            cb.skinToRoot[2][0] = 0.0f; cb.skinToRoot[2][1] = 0.0f; cb.skinToRoot[2][2] = 1.0f; cb.skinToRoot[2][3] = 0.0f;
+
             // Pre-skinned ModelPosition mode: store bind-pose coordinates directly.
             // Lighting.hlsl & Utility.hlsl discard in model space, so tears stay locked
             // 0.0mm to vertices during walk/run/combat/crouch/HDT-SMP with zero 60Hz updates!
@@ -305,7 +298,7 @@ void VolumeMaskShader::ClearBinding() {
 }
 
 bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
-    if (_activeBuffer && _emptyBuffer && _depthCB && _depthTearPS) {
+    if (_activeBuffer && _offsetActiveBuffer && _emptyBuffer && _depthCB && _depthTearPS) {
         return true;
     }
     if (!device) {
@@ -319,6 +312,17 @@ bool VolumeMaskShader::EnsureRenderResources(ID3D11Device* device) {
         dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(device->CreateBuffer(&dynDesc, nullptr, _activeBuffer.GetAddressOf()))) {
+            return false;
+        }
+    }
+
+    if (!_offsetActiveBuffer) {
+        D3D11_BUFFER_DESC dynDesc{};
+        dynDesc.ByteWidth = sizeof(ArmorTearVolumeCBData);
+        dynDesc.Usage = D3D11_USAGE_DYNAMIC;
+        dynDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        dynDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device->CreateBuffer(&dynDesc, nullptr, _offsetActiveBuffer.GetAddressOf()))) {
             return false;
         }
     }
@@ -504,6 +508,75 @@ void VolumeMaskShader::RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw)
     }
 }
 
+bool VolumeMaskShader::IsIdentityTransform(const RE::NiTransform& xf) {
+    constexpr float kEps = 1e-3f;
+    if (std::fabs(xf.translate.x) > kEps ||
+        std::fabs(xf.translate.y) > kEps ||
+        std::fabs(xf.translate.z) > kEps ||
+        std::fabs(xf.scale - 1.0f) > kEps) {
+        return false;
+    }
+    const auto& r = xf.rotate.entry;
+    return std::fabs(r[0][0] - 1.0f) <= kEps && std::fabs(r[0][1]) <= kEps && std::fabs(r[0][2]) <= kEps &&
+           std::fabs(r[1][0]) <= kEps && std::fabs(r[1][1] - 1.0f) <= kEps && std::fabs(r[1][2]) <= kEps &&
+           std::fabs(r[2][0]) <= kEps && std::fabs(r[2][1]) <= kEps && std::fabs(r[2][2] - 1.0f) <= kEps;
+}
+
+void VolumeMaskShader::ComputeInverseTransform3x4(const RE::NiTransform& xf, float out[3][4]) {
+    const auto& R = xf.rotate.entry;
+    const auto& t = xf.translate;
+    const float safeScale = (std::fabs(xf.scale) > 1e-5f) ? xf.scale : 1.0f;
+    const float invS = 1.0f / safeScale;
+
+    for (int r = 0; r < 3; ++r) {
+        out[r][0] = R[0][r] * invS;
+        out[r][1] = R[1][r] * invS;
+        out[r][2] = R[2][r] * invS;
+        out[r][3] = -(out[r][0] * t.x + out[r][1] * t.y + out[r][2] * t.z);
+    }
+}
+
+ID3D11Buffer* VolumeMaskShader::ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom) {
+    if (!geom) {
+        return _activeBuffer.Get();
+    }
+    const auto& rt = geom->GetGeometryRuntimeData();
+    const auto* skinInst = rt.skinInstance.get();
+    const auto* skinData = skinInst ? skinInst->skinData.get() : nullptr;
+    if (!skinData || IsIdentityTransform(skinData->rootParentToSkin)) {
+        return _activeBuffer.Get();
+    }
+
+    float inv3x4[3][4]{};
+    ComputeInverseTransform3x4(skinData->rootParentToSkin, inv3x4);
+
+    if (_offsetBufferDirty || std::memcmp(inv3x4, _lastOffsetSkinToRoot, sizeof(inv3x4)) != 0) {
+        ArmorTearVolumeCBData offsetCB = _lastUploadedBaseCB;
+        std::memcpy(offsetCB.skinToRoot, inv3x4, sizeof(inv3x4));
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(ctx->Map(_offsetActiveBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, &offsetCB, sizeof(offsetCB));
+            ctx->Unmap(_offsetActiveBuffer.Get(), 0);
+            std::memcpy(_lastOffsetSkinToRoot, inv3x4, sizeof(inv3x4));
+            _offsetBufferDirty = false;
+            ++_perfGpuUploads;
+
+            if (!_loggedFirstOffsetSubmesh) {
+                _loggedFirstOffsetSubmesh = true;
+                const auto& xf = skinData->rootParentToSkin;
+                const char* geomName = geom->name.c_str() ? geom->name.c_str() : "<unnamed>";
+                logs::info("Applied NiSkinData::rootParentToSkin inverse for offset submesh '{}' (trans=({:.1f},{:.1f},{:.1f}), scale={:.2f}).",
+                           geomName, xf.translate.x, xf.translate.y, xf.translate.z, xf.scale);
+            }
+        } else {
+            return _activeBuffer.Get();
+        }
+    }
+
+    return _offsetActiveBuffer.Get();
+}
+
 void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     if (!pass) {
         return;
@@ -535,6 +608,8 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
         if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
             ctx->Unmap(_activeBuffer.Get(), 0);
+            _lastUploadedBaseCB = localCopy;
+            _offsetBufferDirty = true;
             ++_perfGpuUploads;
         } else {
             _cbDirty.store(true, std::memory_order_release);
@@ -544,7 +619,7 @@ void VolumeMaskShader::OnUtilitySetupGeometry(RE::BSRenderPass* pass) {
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
 
     // State-tracked CB13 bind: skips redundant PSSetConstantBuffers on thousands of non-armor draws
-    BindCB13IfNeeded(ctx, useActive ? _activeBuffer.Get() : _emptyBuffer.Get());
+    BindCB13IfNeeded(ctx, useActive ? ResolveActiveBufferForGeometry(ctx, pass->geometry) : _emptyBuffer.Get());
 
     if (!useActive) {
         QueryPerformanceCounter(&t1);
@@ -680,14 +755,14 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
         if (SUCCEEDED(ctx->Map(_activeBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             std::memcpy(mapped.pData, &localCopy, sizeof(localCopy));
             ctx->Unmap(_activeBuffer.Get(), 0);
+            _lastUploadedBaseCB = localCopy;
+            _offsetBufferDirty = true;
             ++_perfGpuUploads;
 
             if (!_loggedFirstUpload && localCopy.volumeCount > 0) {
                 _loggedFirstUpload = true;
-                logs::info("First GPU CB13 upload succeeded (tid={}, volumeCount={}, playerPos=({:.1f},{:.1f},{:.1f}), yaw={:.2f}).",
-                           GetCurrentThreadId(), localCopy.volumeCount,
-                           localCopy.actorWorldPosYaw[0], localCopy.actorWorldPosYaw[1],
-                           localCopy.actorWorldPosYaw[2], localCopy.actorWorldPosYaw[3]);
+                logs::info("First GPU CB13 upload succeeded (tid={}, volumeCount={}, minClipZ={:.1f}).",
+                           GetCurrentThreadId(), localCopy.volumeCount, localCopy.minClipZ);
             }
         } else {
             _cbDirty.store(true, std::memory_order_release);
@@ -702,7 +777,7 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
                    geomName, GetCurrentThreadId());
     }
 
-    BindCB13IfNeeded(ctx, useActive ? _activeBuffer.Get() : _emptyBuffer.Get());
+    BindCB13IfNeeded(ctx, useActive ? ResolveActiveBufferForGeometry(ctx, pass->geometry) : _emptyBuffer.Get());
 
     QueryPerformanceCounter(&t1);
     RecordPerfSample(t1.QuadPart - t0.QuadPart, useActive);

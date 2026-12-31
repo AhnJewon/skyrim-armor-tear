@@ -5,11 +5,7 @@
 namespace ArmorTear {
 
 /**
- * Runtime visual controller for Phase 1 alpha-threshold tear masking.
- *
- * Designed with an abstraction boundary so Phase 2 Community Shaders
- * 3D volume discard shader parameters can plug in alongside or instead
- * of NiAlphaProperty threshold modulation.
+ * Runtime visual controller for Community Shaders 3D volume discard tear masking.
  */
 class MaskRenderer {
 public:
@@ -20,7 +16,6 @@ public:
 
 private:
     MaskRenderer() = default;
-    static void TraverseAndApplyAlpha(RE::NiAVObject* node, std::uint8_t threshold, bool reset);
 };
 
 }  // namespace ArmorTear

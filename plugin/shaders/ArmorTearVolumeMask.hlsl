@@ -23,8 +23,9 @@
 
 cbuffer ArmorTearVolumeCB : register(b13)
 {
-    // Reserved (unused in pre-skinned ModelPosition mode; kept for 288-byte CB13 layout stability)
-    float4 g_ActorWorldPosYaw;
+    // 3x4 affine matrix mapping submesh ModelPosition -> bind-pose skeleton space
+    // (inverse of NiSkinData::rootParentToSkin; identity for ~98% of armors).
+    float4 g_SkinToRoot[3];
     // xyz = bind-pose model-space hit center (Skyrim units: +X right, +Y front, +Z up), w = radius
     float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
     // x = jaggedness [0..1], y = patternId [0..8], z = seed, w = slashAngle (radians)
@@ -117,7 +118,7 @@ struct ArmorTearEvalResult
     float edgeDarkenFactor; // 1.0 = intact, <1.0 = frayed darkened border
 };
 
-ArmorTearEvalResult EvaluateArmorTearVolume(float3 localPos)
+ArmorTearEvalResult EvaluateArmorTearVolume(float3 modelPos)
 {
     ArmorTearEvalResult result;
     result.shouldDiscard = false;
@@ -127,6 +128,14 @@ ArmorTearEvalResult EvaluateArmorTearVolume(float3 localPos)
     {
         return result;
     }
+
+    // Map submesh ModelPosition into bind-pose skeleton space (fixes offset submeshes)
+    float4 mp = float4(modelPos, 1.0);
+    float3 localPos = float3(
+        dot(g_SkinToRoot[0], mp),
+        dot(g_SkinToRoot[1], mp),
+        dot(g_SkinToRoot[2], mp)
+    );
 
     // Evaluate only 2 3D noise samples ONCE outside the loop (in pre-skinned ModelPosition space!)
     float nMacro = ArmorTearNoise3D(localPos * 0.48);

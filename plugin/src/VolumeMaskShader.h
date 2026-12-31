@@ -12,18 +12,22 @@
 
 namespace ArmorTear {
 
-// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b13, CB13[18])
+// 16-byte aligned GPU constant buffer matching shaders/ArmorTearVolumeMask.hlsl (register b13, CB13[20])
 struct alignas(16) ArmorTearVolumeCBData {
-    float actorWorldPosYaw[4]{};            // xyz = player true world pos, w = player yaw Z (rad)
+    float skinToRoot[3][4]{
+        { 1.0f, 0.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f }
+    };                                      // 3x4 inverse of NiSkinData::rootParentToSkin
     float centerRadius[kMaxTearVolumes][4]{};
     float params[kMaxTearVolumes][4]{};
     std::uint32_t volumeCount = 0;
     float edgeDarkenWidth = 2.2f;
     float edgeDarkenStrength = 0.45f;
-    float minClipZ = 62.0f;
+    float minClipZ = 66.0f;
 };
 
-static_assert(sizeof(ArmorTearVolumeCBData) == 18 * 16, "CB13 layout must match ArmorTearVolumeMask.hlsl (18 float4s)");
+static_assert(sizeof(ArmorTearVolumeCBData) == 20 * 16, "CB13 layout must match ArmorTearVolumeMask.hlsl (20 float4s)");
 
 // 16-byte aligned GPU constant buffer for depth-prepass tear PS (register b12)
 struct alignas(16) DepthTearCBData {
@@ -60,8 +64,11 @@ private:
     VolumeMaskShader() = default;
     void StageCPUDataFromGameThread();
     bool EnsureRenderResources(ID3D11Device* device);
+    ID3D11Buffer* ResolveActiveBufferForGeometry(ID3D11DeviceContext* ctx, RE::BSGeometry* geom);
     void BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired);
     void RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw);
+    static bool IsIdentityTransform(const RE::NiTransform& xf);
+    static void ComputeInverseTransform3x4(const RE::NiTransform& xf, float out[3][4]);
     static bool Invert4x4(const float m[4][4], float out[4][4]);
     static bool IsPlayerArmorGeometry(RE::BSGeometry* geom);
 
@@ -87,9 +94,15 @@ private:
 
     // Render-thread owned D3D11 resources (never touched from game/worker threads)
     Microsoft::WRL::ComPtr<ID3D11Buffer> _activeBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> _offsetActiveBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _emptyBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _depthCB;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _depthTearPS;
+
+    // Cached base CB13 & per-submesh offset state (render thread only)
+    ArmorTearVolumeCBData _lastUploadedBaseCB{};
+    float _lastOffsetSkinToRoot[3][4]{};
+    bool _offsetBufferDirty = true;
 
     // Render-thread state-tracking cache & lightweight QPC profiler
     ID3D11Buffer* _boundCB13 = nullptr;
@@ -113,6 +126,7 @@ private:
     bool _loggedFirstDepthPS = false;
     bool _loggedFirstUtilCB13 = false;
     bool _loggedFirstUtilSkip = false;
+    bool _loggedFirstOffsetSubmesh = false;
 };
 
 }  // namespace ArmorTear
