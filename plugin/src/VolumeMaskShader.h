@@ -41,10 +41,9 @@ public:
     static VolumeMaskShader& GetSingleton();
 
     // Hooks BSLightingShader & BSUtilityShader SetupGeometry/RestoreGeometry (slots 0x06 / 0x07).
-    // - BSUtilityShader (camera depth prepass only, skipping shadow maps): binds a tiny SV_Position-only
-    //   depth-tear pixel shader so intact armor writes normal Z-depth (preserving AO/shadows/color!)
-    //   while torn pixels discard depth so skin/background behind holes pass Z-test cleanly.
-    // - BSLightingShader: binds active CB13 + LESS_EQUAL depth write for torn player armor, empty CB13 for everything else.
+    // Both Lighting.hlsl and Utility.hlsl evaluate the exact same pre-skinned ModelPosition 3D volume
+    // discard using CB13, so native DepthFunc (EQUAL) is preserved for opaque armor, alpha-tested
+    // fishnets, and alpha-blended sheer fabrics simultaneously — with zero drift and zero 60Hz ticker.
     bool InstallRenderHook();
 
     // Game-thread only: stages CPU data (zero D3D11 calls here).
@@ -60,7 +59,6 @@ public:
 private:
     VolumeMaskShader() = default;
     void StageCPUDataFromGameThread();
-    void EnsureTickerStarted();
     bool EnsureRenderResources(ID3D11Device* device);
     void BindCB13IfNeeded(ID3D11DeviceContext* ctx, ID3D11Buffer* desired);
     void RecordPerfSample(std::int64_t qpcTicks, bool isArmorDraw);
@@ -83,9 +81,7 @@ private:
     float _stagedInvWorldToClip[4][4]{};
     bool _hasValidInvMat = false;
     bool _hookInstalled = false;
-    bool _tickerStarted = false;
     std::atomic<bool> _hasActiveState{ false };
-    std::atomic<bool> _taskPending{ false };
     std::atomic<bool> _cbDirty{ true };
     std::atomic<bool> _needsInvMat{ false };
 
@@ -94,7 +90,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> _emptyBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _depthCB;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _depthTearPS;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _armorLightingDSS;
 
     // Render-thread state-tracking cache & lightweight QPC profiler
     ID3D11Buffer* _boundCB13 = nullptr;
@@ -110,10 +105,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> _savedUtilPS;
     Microsoft::WRL::ComPtr<ID3D11Buffer> _savedUtilCB12;
     bool _utilPSOverridden = false;
-
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> _savedLightDSS;
-    UINT _savedLightStencilRef = 0;
-    bool _lightDepthOverridden = false;
 
     bool _loggedFirstHookCall = false;
     bool _loggedBufferInit = false;

@@ -1,7 +1,7 @@
-// Skyrim Armor Tear — Phase 4.1 Optimized Community Shaders 3D Local Volume Masking HLSL
+// Skyrim Armor Tear — Phase 5 Pre-Skinned ModelPosition 3D Local Volume Masking HLSL
 // Drop-in include for Community Shaders Lighting.hlsl and Utility.hlsl (PSHADER).
 //
-// Evaluates up to 8 actor-local 3D tear volumes with 3x3 (9) procedural damage patterns:
+// Evaluates up to 8 bind-pose (pre-skinned ModelPosition) 3D tear volumes with 3x3 (9) patterns:
 //   0: Slash A (single razor needle-tip slit)
 //   1: Slash B (X-cross razor slash)
 //   2: Slash C (parallel twin razor slashes)
@@ -12,9 +12,9 @@
 //   7: Rip B   (starburst impact rip)
 //   8: Rip C   (shredded multi-hole cluster)
 //
-// Performance note: Only 2 3D noise samples are evaluated once outside the loop and reused
-// across all 9 patterns via unified branch-minimal SDF helpers, keeping compile time & bytecode
-// small (~4x faster CS shader compilation than per-pattern noise inlining).
+// Because localPos is pre-skinned ModelPosition (input.Position.xyz before bone skinning),
+// tears are locked 0.0mm to the outfit vertices through walking, running, crouching, combat
+// stances, and HDT-SMP physics with zero per-frame CPU bone tracking or GPU CB13 uploads!
 
 #ifndef ARMOR_TEAR_VOLUME_MASK_HLSL
 #define ARMOR_TEAR_VOLUME_MASK_HLSL
@@ -23,16 +23,16 @@
 
 cbuffer ArmorTearVolumeCB : register(b13)
 {
-    // xyz = actor true world position (Skyrim units), w = actor yaw angle Z (radians)
+    // Reserved (unused in pre-skinned ModelPosition mode; kept for 288-byte CB13 layout stability)
     float4 g_ActorWorldPosYaw;
-    // xyz = actor-local hit center (in Skyrim units), w = tear radius
+    // xyz = bind-pose model-space hit center (Skyrim units: +X right, +Y front, +Z up), w = radius
     float4 g_TearCenterRadius[ARMOR_TEAR_MAX_VOLUMES];
     // x = jaggedness [0..1], y = patternId [0..8], z = seed, w = slashAngle (radians)
     float4 g_TearParams[ARMOR_TEAR_MAX_VOLUMES];
     uint   g_TearVolumeCount;
     float  g_EdgeDarkenWidth;     // Skyrim units around tear border
     float  g_EdgeDarkenStrength;  // [0..1] darkening factor for frayed edge
-    float  g_MinClipZ;            // Lower Z cutoff in actor-local space (0 = disabled)
+    float  g_MinClipZ;            // Lower Z cutoff in bind-pose space (0 = disabled)
 };
 
 float ArmorTearHash31(float3 p)
@@ -71,6 +71,12 @@ float2 ArmorTearRot2D(float2 p, float angle)
     return float2(p.x * c + p.y * s, -p.x * s + p.y * c);
 }
 
+// Smooth continuous phase shift (triangle wave avoids sawtooth wrap discontinuity at 0/1)
+float ArmorTearPhaseShift(float n, float offset)
+{
+    return abs(frac(n + offset) * 2.0 - 1.0);
+}
+
 // Unified needle-tipped slit SDF (handles both clean Slash and jagged Tear with zero noise calls)
 float ArmorTearEvalSlit(float2 uv, float r, float wScale, float jag, float seed, float n1, float n2)
 {
@@ -86,10 +92,10 @@ float ArmorTearEvalSlit(float2 uv, float r, float wScale, float jag, float seed,
     float wRel = uv.y - t2 * 0.12 * r * arcSign;
     float halfW = r * wScale * pow(t2, lerp(1.85, 1.40, jag));
 
-    // Asymmetric sawtooth ridge perturbation (near-zero for clean Slash, strong for jagged Tear)
+    // Asymmetric sawtooth ridge perturbation (pinches smoothly to 0 at tips via t2*t2)
     float ridge = 1.0 - abs(n2 * 2.0 - 1.0);
     float sideBias = sin(uv.x * 1.7 + (wRel >= 0.0 ? 0.0 : 2.4) + seed) * 0.25;
-    float jagOff = ((n1 - 0.48) * 0.60 + (ridge - 0.42) * 0.70 + sideBias) * r * 0.30 * jag * t2;
+    float jagOff = ((n1 - 0.48) * 0.60 + (ridge - 0.42) * 0.70 + sideBias) * r * 0.30 * jag * (t2 * t2);
     return (abs(wRel) - jagOff) - halfW;
 }
 
@@ -111,27 +117,18 @@ struct ArmorTearEvalResult
     float edgeDarkenFactor; // 1.0 = intact, <1.0 = frayed darkened border
 };
 
-ArmorTearEvalResult EvaluateArmorTearVolume(float3 trueWorldPos)
+ArmorTearEvalResult EvaluateArmorTearVolume(float3 localPos)
 {
     ArmorTearEvalResult result;
     result.shouldDiscard = false;
     result.edgeDarkenFactor = 1.0;
 
-    float3 rel = trueWorldPos - g_ActorWorldPosYaw.xyz;
-    if (dot(rel, rel) > 22500.0)
+    if (g_TearVolumeCount == 0u)
     {
         return result;
     }
 
-    float s, c;
-    sincos(g_ActorWorldPosYaw.w, s, c);
-    float3 localPos = float3(
-        rel.x * c - rel.y * s,
-        rel.x * s + rel.y * c,
-        rel.z
-    );
-
-    // Evaluate only 2 3D noise samples ONCE outside the loop (reused by Z-cut & all 9 patterns)
+    // Evaluate only 2 3D noise samples ONCE outside the loop (in pre-skinned ModelPosition space!)
     float nMacro = ArmorTearNoise3D(localPos * 0.48);
     float nMicro = ArmorTearNoise3D(localPos * 1.85);
 
@@ -142,7 +139,7 @@ ArmorTearEvalResult EvaluateArmorTearVolume(float3 trueWorldPos)
     }
 
     [loop]
-    for (uint i = 0; i < ARMOR_TEAR_MAX_VOLUMES; ++i)
+    for (uint i = 0u; i < ARMOR_TEAR_MAX_VOLUMES; ++i)
     {
         if (i >= g_TearVolumeCount)
         {
@@ -174,9 +171,8 @@ ArmorTearEvalResult EvaluateArmorTearVolume(float3 trueWorldPos)
         float2 planeUV = float2(dot(d.xy, horizT), d.z);
         float2 rotUV   = ArmorTearRot2D(planeUV, angle);
 
-        // Per-volume phase-shifted noise values (zero extra 3D noise fetches)
-        float n1 = frac(nMacro + seed * 0.073);
-        float n2 = frac(nMicro + seed * 0.137);
+        float n1 = ArmorTearPhaseShift(nMacro, seed * 0.073);
+        float n2 = ArmorTearPhaseShift(nMicro, seed * 0.137);
 
         uint family = patternId / 3u;
         uint sub    = patternId - family * 3u;
@@ -185,47 +181,40 @@ ArmorTearEvalResult EvaluateArmorTearVolume(float3 trueWorldPos)
         float sdf = 999.0;
         if (family < 2u)
         {
-            // Slash (0..2) or Tear (3..5): at most 2 unified slit evaluations
             float wScale = isCleanSlash ? 0.125 : 0.245;
             float jagAmt = isCleanSlash ? 0.08  : max(jagged, 0.55);
 
             float2 uvA = rotUV;
-            if (sub == 2)
+            if (sub == 2u)
             {
-                // C: parallel twin (Slash C) or triple claw via abs-fold (Tear C)
                 float off = radius * (isCleanSlash ? 0.24 : 0.34);
                 uvA = float2(rotUV.x, abs(rotUV.y) - off);
             }
-            sdf = ArmorTearEvalSlit(uvA, radius * (sub == 0 ? 1.0 : 0.90), wScale, jagAmt, seed, n1, n2);
+            sdf = ArmorTearEvalSlit(uvA, radius * (sub == 0u ? 1.0 : 0.90), wScale, jagAmt, seed, n1, n2);
 
-            if (sub == 1)
+            if (sub == 1u)
             {
-                // B: X-cross (Slash B) or L-corner flap (Tear B)
                 float2 baseB = isCleanSlash ? planeUV : (planeUV - float2(radius * 0.24, -radius * 0.14));
                 float2 uvB = ArmorTearRot2D(baseB, angle + (isCleanSlash ? 1.15 : 1.38));
                 float sdfB = ArmorTearEvalSlit(uvB, radius * 0.80, wScale * 0.92, jagAmt, seed + 17.3, n2, n1);
                 sdf = min(sdf, sdfB);
             }
-            else if (sub == 2 && !isCleanSlash)
+            else if (sub == 2u && !isCleanSlash)
             {
-                // Center claw of Tear C
                 float sdfC = ArmorTearEvalSlit(rotUV, radius * 0.98, wScale * 0.85, jagAmt, seed + 11.4, n2, n1);
                 sdf = min(sdf, sdfC);
             }
         }
         else
         {
-            // Rip (6..8): 1 hole + optional crack or folded satellite cluster
-            sdf = ArmorTearEvalHole(planeUV, radius * (sub == 0 ? 1.0 : 0.76), jagged, seed, n1, n2);
-            if (sub == 1)
+            sdf = ArmorTearEvalHole(planeUV, radius * (sub == 0u ? 1.0 : 0.76), jagged, seed, n1, n2);
+            if (sub == 1u)
             {
-                // Rip B: starburst crack across hole
                 float c1 = ArmorTearEvalSlit(rotUV, radius * 1.05, 0.14, max(jagged, 0.65), seed + 5.2, n1, n2);
                 sdf = min(sdf, c1);
             }
-            else if (sub == 2)
+            else if (sub == 2u)
             {
-                // Rip C: folded twin satellite holes
                 float2 satUV = abs(planeUV) - float2(radius * 0.58, radius * 0.44);
                 float h2 = ArmorTearEvalHole(satUV, radius * 0.40, jagged, seed + 13.7, n2, n1);
                 sdf = min(sdf, h2);

@@ -26,8 +26,9 @@ struct TearVolume {
     float seed = 1.0f;
     float patternId = 3.0f;   // 0..2 Slash A/B/C, 3..5 Tear A/B/C, 6..8 Rip A/B/C
     float slashAngle = 0.0f;  // Orientation in radians on torso tangent plane
-    // Bone-anchored local offset (prevents holes drifting when walking/swaying/crouching)
-    // boneType: 0 = legacy actor root, 1 = NPC Pelvis [Pelv], 2 = NPC Spine2 [Spn2]
+    // Legacy bone-anchor fields kept for v5 cosave binary compatibility.
+    // Phase 5 uses pre-skinned ModelPosition (bind-pose localX/Y/Z) directly in HLSL.
+    // boneType: 0 = bind-pose ModelPosition / legacy, 1 = Pelvis, 2 = Spine2, 3 = Spine, 4 = Spine1
     std::uint32_t boneType = 0;
     float boneLocalX = 0.0f;
     float boneLocalY = 0.0f;

@@ -30,8 +30,7 @@ EVAL_SNIPPET = """
 #if defined(PSHADER) && !defined(FACEGEN) && !defined(FACEGEN_RGB_TINT) && !defined(SKIN) && !defined(EYE) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(WORLD_MAP)
 	if (g_TearVolumeCount > 0)
 	{
-		float3 tearTrueWorldPos = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
-		ArmorTearEvalResult tearEval = EvaluateArmorTearVolume(tearTrueWorldPos);
+		ArmorTearEvalResult tearEval = EvaluateArmorTearVolume(input.ModelPosition);
 		if (tearEval.shouldDiscard)
 		{
 			discard;

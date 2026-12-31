@@ -230,35 +230,6 @@ bool VolumeMaskShader::InstallRenderHook() {
     return true;
 }
 
-void VolumeMaskShader::EnsureTickerStarted() {
-    if (_tickerStarted) {
-        return;
-    }
-    _tickerStarted = true;
-
-    std::thread([]() {
-        while (true) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            auto& self = VolumeMaskShader::GetSingleton();
-            if (!self._hasActiveState.load(std::memory_order_relaxed)) {
-                continue;
-            }
-            if (self._taskPending.exchange(true, std::memory_order_acq_rel)) {
-                continue;
-            }
-            if (auto* taskIntfc = SKSE::GetTaskInterface()) {
-                taskIntfc->AddTask([]() {
-                    auto& s = VolumeMaskShader::GetSingleton();
-                    s.StageCPUDataFromGameThread();
-                    s._taskPending.store(false, std::memory_order_release);
-                });
-            } else {
-                self._taskPending.store(false, std::memory_order_release);
-            }
-        }
-    }).detach();
-}
-
 void VolumeMaskShader::StageCPUDataFromGameThread() {
     const auto& cfg = Config::GetSingleton().GetSettings();
     ArmorTearVolumeCBData cb{};
@@ -276,69 +247,19 @@ void VolumeMaskShader::StageCPUDataFromGameThread() {
     {
         std::scoped_lock lock(_cpuMutex);
         if (active) {
-            RE::NiPoint3 actorPos{};
-            float actorYaw = 0.0f;
-            RE::NiAVObject* bones[5]{};  // 1=Pelvis, 2=Spine2, 3=Spine(Spn0), 4=Spine1(Spn1)
-
-            if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-                actorPos = player->GetPosition();
-                actorYaw = player->GetAngleZ();
-                cb.actorWorldPosYaw[0] = actorPos.x;
-                cb.actorWorldPosYaw[1] = actorPos.y;
-                cb.actorWorldPosYaw[2] = actorPos.z;
-                cb.actorWorldPosYaw[3] = actorYaw;
-
-                if (auto* root3D = player->Get3D(false)) {
-                    bones[1] = root3D->GetObjectByName("NPC Pelvis [Pelv]");
-                    bones[2] = root3D->GetObjectByName("NPC Spine2 [Spn2]");
-                    bones[3] = root3D->GetObjectByName("NPC Spine [Spn0]");
-                    bones[4] = root3D->GetObjectByName("NPC Spine1 [Spn1]");
-                }
-            }
-
-            const float sYaw = std::sin(actorYaw);
-            const float cYaw = std::cos(actorYaw);
-
+            // Pre-skinned ModelPosition mode: store bind-pose coordinates directly.
+            // Lighting.hlsl & Utility.hlsl discard in model space, so tears stay locked
+            // 0.0mm to vertices during walk/run/combat/crouch/HDT-SMP with zero 60Hz updates!
             cb.volumeCount = static_cast<std::uint32_t>((std::min)(_activeState.volumes.size(), kMaxTearVolumes));
             cb.edgeDarkenWidth = cfg.edgeDarkenWidth;
             cb.edgeDarkenStrength = cfg.edgeDarkenStrength;
-            float minZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
-            // Adjust Z-floor cutoff dynamically when crouching/jumping using live pelvis height (standing ~68 units)
-            if (bones[1] && minZ > 0.5f) {
-                const float livePelvisRelZ = bones[1]->world.translate.z - actorPos.z;
-                const float crouchOffset = std::clamp(livePelvisRelZ - 68.0f, -35.0f, 15.0f);
-                minZ = std::max(1.0f, minZ + crouchOffset);
-            }
-            cb.minClipZ = minZ;
+            cb.minClipZ = (std::min)(cfg.minTearHeightZ, cfg.maxTearHeightZ);
 
             for (std::uint32_t i = 0; i < cb.volumeCount; ++i) {
                 const auto& v = _activeState.volumes[i];
-                float lx = v.localX;
-                float ly = v.localY;
-                float lz = v.localZ;
-
-                // Reconstruct live animated center from Pelvis/Spine0/Spine1/Spine2 bone
-                RE::NiAVObject* anchor = (v.boneType >= 1u && v.boneType <= 4u) ? bones[v.boneType] : nullptr;
-                if (anchor) {
-                    const auto& m = anchor->world.rotate.entry;
-                    const float sc = anchor->world.scale;
-                    const float bx = v.boneLocalX * sc;
-                    const float by = v.boneLocalY * sc;
-                    const float bz = v.boneLocalZ * sc;
-                    const float wx = anchor->world.translate.x + (m[0][0] * bx + m[0][1] * by + m[0][2] * bz);
-                    const float wy = anchor->world.translate.y + (m[1][0] * bx + m[1][1] * by + m[1][2] * bz);
-                    const float wz = anchor->world.translate.z + (m[2][0] * bx + m[2][1] * by + m[2][2] * bz);
-
-                    const float rx = wx - actorPos.x;
-                    const float ry = wy - actorPos.y;
-                    lx = rx * cYaw - ry * sYaw;
-                    ly = rx * sYaw + ry * cYaw;
-                    lz = wz - actorPos.z;
-                }
-
-                cb.centerRadius[i][0] = lx;
-                cb.centerRadius[i][1] = ly;
-                cb.centerRadius[i][2] = lz;
+                cb.centerRadius[i][0] = v.localX;
+                cb.centerRadius[i][1] = v.localY;
+                cb.centerRadius[i][2] = v.localZ;
                 cb.centerRadius[i][3] = v.radius;
                 cb.params[i][0] = v.jaggedness;
                 cb.params[i][1] = v.patternId;
@@ -369,9 +290,6 @@ void VolumeMaskShader::SetActiveState(const TearState& state) {
         _activeState = state;
         const bool active = !state.volumes.empty();
         _hasActiveState.store(active, std::memory_order_release);
-        if (active) {
-            EnsureTickerStarted();
-        }
     }
     StageCPUDataFromGameThread();
 }
@@ -777,56 +695,11 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
     }
 
     const bool useActive = active && IsPlayerArmorGeometry(pass->geometry);
-    if (useActive) {
-        // Never override DepthStencilState on alpha-blended meshes (fishnet, sheer stockings, lace)
-        // or they will write opaque depth and turn black! Only bind CB13 so they stay translucent and tearable.
-        bool isAlphaBlended = false;
-        if (auto* prop = pass->geometry->GetGeometryRuntimeData().properties[RE::BSGeometry::States::kProperty].get()) {
-            if (auto* alphaProp = netimmerse_cast<RE::NiAlphaProperty*>(prop)) {
-                isAlphaBlended = alphaProp->GetAlphaBlending();
-            }
-        }
-        if (!isAlphaBlended) {
-            Microsoft::WRL::ComPtr<ID3D11BlendState> curBlend;
-            FLOAT blendFactor[4]{};
-            UINT sampleMask = 0;
-            ctx->OMGetBlendState(curBlend.GetAddressOf(), blendFactor, &sampleMask);
-            if (curBlend) {
-                D3D11_BLEND_DESC bdesc{};
-                curBlend->GetDesc(&bdesc);
-                if (bdesc.RenderTarget[0].BlendEnable) {
-                    isAlphaBlended = true;
-                }
-            }
-        }
-
-        if (!isAlphaBlended) {
-            ctx->OMGetDepthStencilState(_savedLightDSS.ReleaseAndGetAddressOf(), &_savedLightStencilRef);
-            if (!_armorLightingDSS) {
-                D3D11_DEPTH_STENCIL_DESC desc{};
-                if (_savedLightDSS) {
-                    _savedLightDSS->GetDesc(&desc);
-                } else {
-                    desc.DepthEnable = TRUE;
-                    desc.StencilEnable = FALSE;
-                }
-                desc.DepthEnable = TRUE;
-                desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-                desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-                device->CreateDepthStencilState(&desc, _armorLightingDSS.GetAddressOf());
-            }
-            if (_armorLightingDSS) {
-                ctx->OMSetDepthStencilState(_armorLightingDSS.Get(), _savedLightStencilRef);
-                _lightDepthOverridden = true;
-            }
-        }
-
-        if (!_loggedFirstArmorBind) {
-            _loggedFirstArmorBind = true;
-            const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
-            logs::info("First player armor draw bound to active CB13 (blended={}): '{}' (tid={}).",
-                       isAlphaBlended, geomName, GetCurrentThreadId());
-        }
+    if (useActive && !_loggedFirstArmorBind) {
+        _loggedFirstArmorBind = true;
+        const char* geomName = pass->geometry->name.c_str() ? pass->geometry->name.c_str() : "<unnamed>";
+        logs::info("First player armor draw bound to active CB13 (native depth): '{}' (tid={}).",
+                   geomName, GetCurrentThreadId());
     }
 
     BindCB13IfNeeded(ctx, useActive ? _activeBuffer.Get() : _emptyBuffer.Get());
@@ -836,15 +709,7 @@ void VolumeMaskShader::OnLightingSetupGeometry(RE::BSRenderPass* pass) {
 }
 
 void VolumeMaskShader::OnLightingRestoreGeometry() {
-    if (!_lightDepthOverridden) {
-        return;
-    }
-    _lightDepthOverridden = false;
-    auto* renderer = RE::BSRenderManager::GetSingleton();
-    if (auto* ctx = renderer ? reinterpret_cast<ID3D11DeviceContext*>(renderer->GetRuntimeData().context) : nullptr) {
-        ctx->OMSetDepthStencilState(_savedLightDSS.Get(), _savedLightStencilRef);
-    }
-    _savedLightDSS.Reset();
+    // Native DepthStencilState is preserved untouched for opaque, alpha-tested, and alpha-blended meshes.
 }
 
 }  // namespace ArmorTear
